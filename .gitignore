@@ -3,8 +3,16 @@
 *.pb
 *.wdb
 *.vcd
+*.fst
 xsim.dir/
 .Xil/
 obj_dir/
+runs/
+tt/
+tt_submission/
+test/sim_build/
+test/results.xml
+test/gate_level_netlist.v
+test/__pycache__/
 .DS_Store
 .cursor/

@@ -3,8 +3,9 @@
 # Verilator (this machine):
 #   make lint
 #   make sim
+#   make verify
 #
-# Xilinx XSIM (Vivado), equivalent:
+# Xilinx XSIM (Vivado), equivalent for M1 UART TX:
 #   xvlog -sv src/uart_tx.sv tb/uart_tx_tb.sv
 #   xelab uart_tx_tb -timescale 1ns/1ps
 #   xsim  uart_tx_tb -R
@@ -18,28 +19,39 @@
 #   make verify
 
 VERILATOR ?= verilator
-TOP       ?= uart_tx_tb
-SRC       := src/uart_tx.sv
-TB        := tb/uart_tx_tb.sv
 WAVEDROM  ?= npx --yes wavedrom-cli
+
+UART_SRC  := src/uart_tx.sv
+UART_TB   := tb/uart_tx_tb.sv
+TT_SRC    := src/uart_tx.sv src/tt_um_abhictrl_protocol_emulator.sv
+TT_TB     := tb/tt_um_tb.sv
 
 WD_JSON   := $(wildcard docs/wavedrom/*.json)
 WD_SVG    := $(patsubst docs/wavedrom/%.json,docs/img/%.svg,$(WD_JSON))
 
-VERILATOR_FLAGS := --binary --timing -Wall --timescale 1ns/1ps --top-module $(TOP)
+VERILATOR_COMMON := --binary --timing -Wall --timescale 1ns/1ps
 
 ifeq ($(DUMP_VCD),1)
-VERILATOR_FLAGS += -DDUMP_VCD --trace
+VERILATOR_COMMON += -DDUMP_VCD --trace
 endif
 
-.PHONY: lint sim verify docs clean
+.PHONY: lint sim sim-uart sim-tt verify docs clean
 
 lint:
-	$(VERILATOR) --lint-only -Wall $(SRC)
+	$(VERILATOR) --lint-only -Wall $(UART_SRC)
+	$(VERILATOR) --lint-only -Wall --top-module tt_um_abhictrl_protocol_emulator $(TT_SRC)
 
-sim:
-	$(VERILATOR) $(VERILATOR_FLAGS) $(SRC) $(TB)
-	./obj_dir/V$(TOP)
+sim-uart:
+	mkdir -p obj_dir/uart_tx_tb
+	$(VERILATOR) $(VERILATOR_COMMON) --Mdir obj_dir/uart_tx_tb --top-module uart_tx_tb $(UART_SRC) $(UART_TB)
+	./obj_dir/uart_tx_tb/Vuart_tx_tb
+
+sim-tt:
+	mkdir -p obj_dir/tt_um_tb
+	$(VERILATOR) $(VERILATOR_COMMON) --Mdir obj_dir/tt_um_tb --top-module tt_um_tb $(TT_SRC) $(TT_TB)
+	./obj_dir/tt_um_tb/Vtt_um_tb
+
+sim: sim-uart sim-tt
 
 verify: lint sim
 
