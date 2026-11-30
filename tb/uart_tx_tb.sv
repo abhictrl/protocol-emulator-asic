@@ -46,9 +46,10 @@ module uart_tx_tb;
         .tx_busy   (tx_busy)
     );
 
-    // 100 MHz
+    // 100 MHz. Nonblocking so Verilator 5.032 -Wall does not treat the
+    // toggle as BLKSEQ and fail the GitHub Actions run.
     initial clk = 1'b0;
-    always #5 clk = ~clk;
+    always #5 clk <= ~clk;
 
     initial begin
         #(20ms);

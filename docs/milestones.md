@@ -7,9 +7,9 @@ Checked items have evidence from a run. Anything not checked is not done, even i
 | Item | Status | Evidence |
 | --- | --- | --- |
 | RTL: 4-state FSMD, 8-N-1, `CLKS_PER_BIT = 868` | done | [src/uart_tx.sv](../src/uart_tx.sv), [uart_tx.md](uart_tx.md) |
-| Lint clean | done | `make lint`, 2026-11-29, Verilator 5.052 `-Wall` |
+| Lint clean | done | `make lint`, 2026-11-30, Verilator 5.052 `-Wall` |
 | Self-checking testbench | done | [tb/uart_tx_tb.sv](../tb/uart_tx_tb.sv), [verification.md](verification.md) |
-| Simulation | done | `make verify`, 2026-11-29: 34 frames, 0 errors, `TEST PASSED` |
+| Simulation | done | `make verify`, 2026-11-30: 34 frames, 0 errors, `TEST PASSED` |
 | Mutation check (bit order) | done | Scratch RTL only. `>> 1` changed to `<< 1` failed on frame `0xFF` bit 2, 2026-09-30 |
 
 ## Tiny Tapeout 8x4 CMOS5L bring-up (pipeline scaffolding)
@@ -19,7 +19,7 @@ Pulled ahead of Milestone 2 after the November 9, 2026 announcement confirming 8
 | Item | Status | Evidence |
 | --- | --- | --- |
 | `tt_um_abhictrl_protocol_emulator` 50 MHz bring-up shell (registered `tx`, `tx_busy`) | done | [src/tt_um_abhictrl_protocol_emulator.sv](../src/tt_um_abhictrl_protocol_emulator.sv) |
-| Wrapper lint & self-checking Verilator bench (`CLKS_PER_BIT = 434`) | done | `make verify`, 2026-11-29: Verilator 5.052 `-Wall` clean; 22 frames, 0 errors, `TEST PASSED` |
+| Wrapper lint & self-checking Verilator bench (`CLKS_PER_BIT = 434`) | done | `make verify`, 2026-11-30: Verilator 5.052 `-Wall` clean; 22 frames, 0 errors, `TEST PASSED` |
 | Tiny Tapeout 8x4 config & CI workflows (`info.yaml`, `src/config.json`, `docs/info.md`, `test/*`, `.github/workflows/{gds,test,docs}.yaml`) | added (not yet verified in CI) | Files committed; `config.json` & `test/test.py` syntax-checked 2026-11-29. Awaiting GitHub Actions run |
 | Cocotb RTL test (`test.yaml`), 8x4 GDS + precheck + gate-level sim (`gds.yaml`) | not yet | Not yet run in GitHub Actions. No netlist, cell count, timing report, or GDS exists yet |
 

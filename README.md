@@ -6,7 +6,7 @@ This is the Milestone 1 baseline + Tiny Tapeout 8x4 bring-up stage of a Jane Str
 
 - Tiny Tapeout shell (`tt_um_abhictrl_protocol_emulator`): 50 MHz (`CLOCK_PERIOD = 20` ns), 115200 baud, divider 434, actual 115207.4 Hz (0.0064%, 64 ppm), registered `tx`/`tx_busy` outputs, 4340 clocks/frame (86.8 µs)
 - Standalone M1 transmitter (`uart_tx`): 100 MHz bench, 115200 baud, divider 868, 8680 clocks/frame (86.8 µs)
-- Last run: `make verify`, 2026-11-29: `uart_tx_tb` 34 frames / 0 errors; `tt_um_tb` 22 frames / 0 errors; Verilator 5.052 `-Wall` clean
+- Last run: `make verify`, 2026-11-30: `uart_tx_tb` 34 frames / 0 errors; `tt_um_tb` 22 frames / 0 errors; Verilator 5.052 `-Wall` clean
 
 Design notes: [docs/README.md](docs/README.md). Milestone evidence: [docs/milestones.md](docs/milestones.md). Competition constraints: [docs/competition.md](docs/competition.md).
 

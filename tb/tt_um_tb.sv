@@ -43,9 +43,10 @@ module tt_um_tb;
         .rst_n  (rst_n)
     );
 
-    // 50 MHz (20 ns period)
+    // 50 MHz (20 ns period). Nonblocking so Verilator 5.032 -Wall does not
+    // treat the toggle as BLKSEQ and fail the GitHub Actions run.
     initial clk = 1'b0;
-    always #10 clk = ~clk;
+    always #10 clk <= ~clk;
 
     initial begin
         #(20ms);

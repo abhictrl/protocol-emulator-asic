@@ -77,7 +77,7 @@ On 2026-09-30 a scratch copy of `src/uart_tx.sv` (not the file in `src/`) change
 
 | | |
 | --- | --- |
-| Date | 2026-11-29 |
+| Date | 2026-11-30 |
 | Command | `make verify` |
 | Lint | Verilator 5.052, `-Wall`, clean (`uart_tx` and `tt_um_abhictrl_protocol_emulator`) |
 | `uart_tx_tb` (100 MHz, `CLKS_PER_BIT=868`) | `TEST PASSED`, 34 frames, 0 errors, 8680 clocks/frame, `$finish` at 3 ms |
