@@ -17,6 +17,7 @@ Two kinds, on purpose:
 
 - **Mermaid** in the markdown files for state machines, datapaths, and flows. GitHub renders these directly. There is no separate source file.
 - **WaveDrom** for timing. Edit the JSON in [wavedrom/](wavedrom/), then run `make docs`. That writes SVG into [img/](img/). Commit both the JSON and the SVG so the pictures show up without extra tools.
+- **GDS renders** [img/gds.png](img/gds.png) and [img/gds_logic.png](img/gds_logic.png) are exported from the Tiny Tapeout `gds_render` artifact for commit `3177731`. `make docs` does not regenerate them. Replace them only after a later GDS run.
 
 Do not hand-edit the SVG files. The next `make docs` overwrites them.
 

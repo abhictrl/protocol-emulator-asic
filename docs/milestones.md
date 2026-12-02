@@ -20,8 +20,8 @@ Pulled ahead of Milestone 2 after the November 9, 2026 announcement confirming 8
 | --- | --- | --- |
 | `tt_um_abhictrl_protocol_emulator` 50 MHz bring-up shell (registered `tx`, `tx_busy`) | done | [src/tt_um_abhictrl_protocol_emulator.sv](../src/tt_um_abhictrl_protocol_emulator.sv) |
 | Wrapper lint & self-checking Verilator bench (`CLKS_PER_BIT = 434`) | done | `make verify`, 2026-11-30: Verilator 5.052 `-Wall` clean; 22 frames, 0 errors, `TEST PASSED` |
-| Tiny Tapeout 8x4 config & CI workflows (`info.yaml`, `src/config.json`, `docs/info.md`, `test/*`, `.github/workflows/{gds,test,docs}.yaml`) | added (not yet verified in CI) | Files committed; `config.json` & `test/test.py` syntax-checked 2026-11-29. Awaiting GitHub Actions run |
-| Cocotb RTL test (`test.yaml`), 8x4 GDS + precheck + gate-level sim (`gds.yaml`) | not yet | Not yet run in GitHub Actions. No netlist, cell count, timing report, or GDS exists yet |
+| Tiny Tapeout 8x4 config & CI workflows (`info.yaml`, `src/config.json`, `docs/info.md`, `test/*`, `.github/workflows/{gds,test,docs}.yaml`) | done | GitHub Actions on `3177731`, 2026-11-30 |
+| Cocotb RTL test, 8x4 GDS, precheck, gate-level sim, layout preview | done | `test`, `gds`, `precheck`, `gl_test`, and `viewer` passed on `3177731`. Layout pictures: [gds.png](img/gds.png), [gds_logic.png](img/gds_logic.png). Floorplan measured in precheck: 1724.16 µm × 710.64 µm |
 
 ## Milestone 2 — Reloadable I/O engine
 
@@ -31,11 +31,11 @@ Exit criteria: a reloadable programmable I/O engine inside `tt_um_abhictrl_proto
 
 ## Milestone 3 — Assertions, differential random tests, and gate-level verification
 
-Not started. Current verification is self-checking simulation (directed + constrained-random bytes). No SystemVerilog assertions, formal checks, instruction-stream differential tests, or gate-level simulation results exist yet.
+Not started as a methodology milestone. The bring-up shell's gate-level test passed on `3177731`. There are still no SystemVerilog assertions, formal checks, or instruction-stream differential tests.
 
 ## Milestone 4 — Final Tiny Tapeout 8x4 precheck & sign-off
 
-Not started. Target is the final **8x4** CMOS5L flow (`TinyTapeout/tt-gds-action@ttihp27a`, `pdk: ihp-sg13cmos5l`) with passing precheck and gate-level simulation (`gl_test`). Local hardening + custom GDS action is the fallback if GitHub Actions hits the 6-hour limit. An IHP SRAM macro stays unused unless standard-cell memory does not fit comfortably within the 8x4 budget. Rules: [competition.md](competition.md).
+Not started for the finished engine. The bring-up shell already has a passing 8x4 GDS, precheck, and gate-level test on `3177731`. This milestone is that same CMOS5L flow (`TinyTapeout/tt-gds-action@ttihp27a`, `pdk: ihp-sg13cmos5l`) run again on the completed design. Local hardening + custom GDS action is the fallback if GitHub Actions hits the 6-hour limit. An IHP SRAM macro stays unused unless standard-cell memory does not fit comfortably within the 8x4 budget. Rules: [competition.md](competition.md).
 
 ## Submission
 
