@@ -2,7 +2,7 @@
 
 One state machine that bit-bangs pins. The shape follows the RP2040 PIO: a program counter, a scratch register, an output shift register, and a clock divider. It is not a CPU. A second machine is a later addition. SPI and I2C are later programs on this encoding, not new opcodes.
 
-The UART transmit program below has passed in [src/pio_sm.sv](../src/pio_sm.sv) under [tb/pio_sm_tb.sv](../tb/pio_sm_tb.sv): 11 frames, 0 errors, `make verify` on 2026-12-07. That bench powers up with the program already in memory. The host load path in the last section is not wired, and the Tiny Tapeout shell still instantiates `uart_tx`.
+The UART transmit program below has passed in [src/pio_sm.sv](../src/pio_sm.sv) under [tb/pio_sm_tb.sv](../tb/pio_sm_tb.sv), and the shell in [src/tt_um_abhictrl_protocol_emulator.sv](../src/tt_um_abhictrl_protocol_emulator.sv) loads that same program through the host port ([tb/tt_um_tb.sv](../tb/tt_um_tb.sv)). Both passed `make verify` on 2026-12-07. The assembler in [sw/pio_model.py](../sw/pio_model.py) matches the reset image and the directed frames.
 
 ## Registers
 
@@ -84,15 +84,13 @@ Addresses 7..31 are `16'h0000` (`jmp 0`) in the hand-written image. They are not
 
 ## Host load
 
-This path is part of the same machine and is not wired to the Tiny Tapeout shell yet.
-
 `rst_n` low clears the 32 instruction words, the divider, and the registers above. The machine stays halted until the host loads it and raises `run`.
 
-While `run` is low, `ui_in[7:0]` is a write byte and a one-clock pulse on the write strobe accepts it. The stream is little-endian:
+On the Tiny Tapeout shell, `run` is `uio_in[1]`. While `run` is low, `ui_in[7:0]` is a write byte and a one-clock pulse on `uio_in[0]` accepts it. The stream is little-endian:
 
 1. Two bytes of `clk_div` (low byte first). For this UART program, `8'hB2`, then `8'h01` (434).
 2. 64 bytes of instructions, low byte of word 0 first, through word 31.
 
 That is 66 bytes. Further strobes are ignored until the next reset. Writes are ignored while `run` is high.
 
-While `run` is high, `ui_in[7:0]` is the byte `pull` loads, and the strobe pin is `pull`'s valid flag instead of a write strobe. `uo_out[4:0]` follows `pins`. `uio_oe[4:0]` follows `pindirs`.
+While `run` is high, `ui_in[7:0]` is the byte `pull` loads, and `uio_in[0]` is `pull`'s valid flag instead of a write strobe. `uo_out[4:0]` follows `pins`. `uio_oe[4:0]` follows `pindirs`.

@@ -29,6 +29,9 @@ module pio_sm_tb;
     ) dut (
         .clk      (clk),
         .rst_n    (rst_n),
+        .run      (1'b1),
+        .wr_stb   (1'b0),
+        .wr_data  (8'h00),
         .din      (din),
         .din_valid(din_valid),
         .din_ready(din_ready),

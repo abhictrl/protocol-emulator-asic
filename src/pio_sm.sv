@@ -13,14 +13,15 @@ module pio_sm #(
 ) (
     input  logic       clk,
     input  logic       rst_n,
+    input  logic       run,
+    input  logic       wr_stb,
+    input  logic [7:0] wr_data,
     input  logic [7:0] din,
     input  logic       din_valid,
     output logic       din_ready,
     output logic [4:0] pins,
     output logic [4:0] pindirs
 );
-
-    localparam int DIV_W = $clog2(CLK_DIV);
 
     logic [15:0]       imem [0:31];
     logic [4:0]        pc;
@@ -29,7 +30,11 @@ module pio_sm #(
     logic [4:0]        pins_q;
     logic [4:0]        dirs_q;
     logic [4:0]        hold;
-    logic [DIV_W-1:0]  div_cnt;
+    logic [15:0]       div_cnt;
+    logic [15:0]       div_reg;
+    logic [6:0]        nwritten;
+    logic [4:0]        word_i;
+    logic [15:0]       div_lim;
 
     logic [4:0]        pc_n;
     logic [7:0]        x_n;
@@ -43,6 +48,8 @@ module pio_sm #(
 
     assign pins    = pins_q;
     assign pindirs = dirs_q;
+    assign div_lim = (div_reg == 16'd0) ? 16'd1 : div_reg;
+    assign word_i  = nwritten[5:1] - 5'd1;
 
     always_comb begin
         pc_n     = pc;
@@ -129,6 +136,8 @@ module pio_sm #(
             dirs_q    <= '0;
             hold      <= '0;
             div_cnt   <= '0;
+            div_reg   <= CLK_DIV[15:0];
+            nwritten  <= '0;
             din_ready <= 1'b0;
             for (int i = 0; i < 32; i++) begin
                 imem[i] <= 16'h0000;
@@ -144,17 +153,33 @@ module pio_sm #(
             end
         end else begin
             din_ready <= 1'b0;
-            if (div_cnt == CLK_DIV[DIV_W-1:0] - 1'b1) begin
-                div_cnt   <= '0;
-                pc        <= pc_n;
-                x_reg     <= x_n;
-                osr       <= osr_n;
-                pins_q    <= pins_n;
-                dirs_q    <= dirs_n;
-                hold      <= hold_n;
-                din_ready <= take_din;
+            if (!run && wr_stb && (nwritten < 7'd66)) begin
+                if (nwritten == 7'd0) begin
+                    div_reg[7:0] <= wr_data;
+                end else if (nwritten == 7'd1) begin
+                    div_reg[15:8] <= wr_data;
+                end else if (nwritten[0] == 1'b0) begin
+                    imem[word_i][7:0] <= wr_data;
+                end else begin
+                    imem[word_i][15:8] <= wr_data;
+                end
+                nwritten <= nwritten + 7'd1;
+            end
+            if (run) begin
+                if (div_cnt == div_lim - 16'd1) begin
+                    div_cnt   <= '0;
+                    pc        <= pc_n;
+                    x_reg     <= x_n;
+                    osr       <= osr_n;
+                    pins_q    <= pins_n;
+                    dirs_q    <= dirs_n;
+                    hold      <= hold_n;
+                    din_ready <= take_din;
+                end else begin
+                    div_cnt <= div_cnt + 16'd1;
+                end
             end else begin
-                div_cnt <= div_cnt + 1'b1;
+                div_cnt <= '0;
             end
         end
     end

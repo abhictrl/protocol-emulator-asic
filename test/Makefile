@@ -6,7 +6,7 @@ SIM ?= icarus
 FST ?= -fst # Use more efficient FST format
 TOPLEVEL_LANG ?= verilog
 SRC_DIR = $(PWD)/../src
-PROJECT_SOURCES = tt_um_abhictrl_protocol_emulator.sv uart_tx.sv
+PROJECT_SOURCES = tt_um_abhictrl_protocol_emulator.sv pio_sm.sv
 
 ifneq ($(GATES),yes)
 

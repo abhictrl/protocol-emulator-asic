@@ -23,7 +23,7 @@ WAVEDROM  ?= npx --yes wavedrom-cli
 
 UART_SRC  := src/uart_tx.sv
 UART_TB   := tb/uart_tx_tb.sv
-TT_SRC    := src/uart_tx.sv src/tt_um_abhictrl_protocol_emulator.sv
+TT_SRC    := src/pio_sm.sv src/tt_um_abhictrl_protocol_emulator.sv
 TT_TB     := tb/tt_um_tb.sv
 PIO_SRC   := src/pio_sm.sv
 PIO_TB    := tb/pio_sm_tb.sv
