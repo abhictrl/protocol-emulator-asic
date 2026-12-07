@@ -16,6 +16,8 @@ ASM_PATH = ROOT / "sw" / "uart_tx.asm"
 RTL_PATH = ROOT / "src" / "pio_sm.sv"
 
 DIRECTED = (0x00, 0xFF, 0x55, 0xAA, 0x01, 0x80, 0xA5)
+# Same bound as MAX_CHAIN in src/pio_sm.sv. One tick is one cycle of logic.
+CHAIN = 4
 
 
 def encode(op: int, delay: int, a: int, b: int) -> int:
@@ -91,7 +93,7 @@ class Machine:
             self.hold -= 1
             return False
         took = False
-        for _ in range(32):
+        for _ in range(CHAIN):
             word = self.mem[self.pc]
             op = (word >> 13) & 7
             delay = (word >> 8) & 31
@@ -135,7 +137,7 @@ class Machine:
                 return took
             else:
                 self.pc = (self.pc + 1) & 31
-        raise SystemExit("instant chain did not reach a scheduling instruction")
+        return took
 
 
 def frame_bits(byte: int) -> list[int]:

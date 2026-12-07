@@ -21,9 +21,9 @@ Reset (`rst_n` low) clears `pc`, `x`, `osr`, and `pindirs`, sets `pins` to `0000
 
 The machine counts system clocks. A tick happens every `clk_div` clocks. The UART program uses `clk_div = 434`, so one tick is one bit at 50 MHz: 115207.4 baud, 64 ppm above 115200.
 
-On a tick the machine runs **instant** instructions, then at most one **scheduling** instruction. Instant instructions are jumps and `set x`. They do not hold the pins. A scheduling instruction (`set pins`, `set pindirs`, `out`) holds the pin result for `1 + delay` ticks. `pull` is instant when a byte is waiting, and it stalls on its own address when no byte is waiting. A stall holds the current pins and does not advance `pc`.
+On a tick the machine runs at most four instructions: **instant** instructions first, then at most one **scheduling** instruction. Instant instructions are jumps and `set x`. They do not hold the pins. A scheduling instruction (`set pins`, `set pindirs`, `out`) holds the pin result for `1 + delay` ticks. `pull` is instant when a byte is waiting, and it stalls on its own address when no byte is waiting. A stall holds the current pins and does not advance `pc`.
 
-An instant chain longer than 32 steps in one tick stops. The UART program's longest chain is a jump, a `set x`, and a jump.
+Four is the whole chain, and it is one cycle of logic. A longer chain stops after four instructions and resumes on the next tick. The UART program's longest chain is three: `jmp`, `pull`, then `set pins`.
 
 `delay` is 5 bits. Scheduling instructions ignore it when it is 0, so the hold is exactly one tick. Instant instructions ignore `delay`.
 

@@ -3,9 +3,13 @@
 // pio_sm.sv
 // One pin state machine. Encoding and the UART program: docs/isa.md.
 //
-// On each tick (every CLK_DIV clocks) instant instructions run first, then
-// one scheduling instruction holds the pins for 1+delay ticks. pull stalls
-// without moving pc when din_valid is low.
+// On each tick (every CLK_DIV clocks) at most MAX_CHAIN instructions run,
+// instant ones first, then one scheduling instruction that holds the pins
+// for 1+delay ticks. pull stalls without moving pc when din_valid is low.
+//
+// MAX_CHAIN is 4 because that chain is one cycle of logic. The UART program
+// uses three (jmp, pull, set pins). A 32-deep chain synthesizes to tens of
+// thousands of gates and does not place on an 8x4 tile.
 
 module pio_sm #(
     parameter int CLK_DIV = 434,
@@ -35,6 +39,9 @@ module pio_sm #(
     logic [6:0]        nwritten;
     logic [4:0]        word_i;
     logic [15:0]       div_lim;
+
+    // Longest UART chain is jmp + pull + set pins. Four leaves one spare step.
+    localparam int MAX_CHAIN = 4;
 
     logic [4:0]        pc_n;
     logic [7:0]        x_n;
@@ -66,7 +73,7 @@ module pio_sm #(
             hold_n  = hold - 5'd1;
             stepped = 1'b1;
         end else begin
-            for (int step = 0; step < 32; step++) begin
+            for (int step = 0; step < MAX_CHAIN; step++) begin
                 if (!stepped) begin
                     iw = imem[pc_n];
                     unique case (iw[15:13])
