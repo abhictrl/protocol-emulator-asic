@@ -37,7 +37,7 @@ ifeq ($(DUMP_VCD),1)
 VERILATOR_COMMON += -DDUMP_VCD --trace
 endif
 
-.PHONY: lint sim sim-uart sim-tt sim-pio verify docs clean
+.PHONY: lint sim sim-uart sim-tt sim-pio model verify docs clean
 
 lint:
 	$(VERILATOR) --lint-only -Wall $(UART_SRC)
@@ -61,7 +61,10 @@ sim-pio:
 
 sim: sim-uart sim-tt sim-pio
 
-verify: lint sim
+model:
+	python3 sw/pio_model.py
+
+verify: lint sim model
 
 docs: $(WD_SVG)
 

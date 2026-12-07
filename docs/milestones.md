@@ -25,13 +25,14 @@ Pulled ahead of Milestone 2 after the November 9, 2026 announcement confirming 8
 
 ## Milestone 2 — Reloadable I/O engine
 
-The state machine runs the UART transmit program from a reset image. The host loader and the assembler are not in the repo yet. The Tiny Tapeout shell still instantiates `uart_tx`.
+The state machine runs the UART transmit program from a reset image. The assembler and tick model match that image. The host loader is not in the RTL yet, and the Tiny Tapeout shell still instantiates `uart_tx`.
 
 | Item | Status | Evidence |
 | --- | --- | --- |
 | Instruction set | written | [isa.md](isa.md) |
 | `pio_sm` UART program, divider 434 | simulated | [src/pio_sm.sv](../src/pio_sm.sv), `make verify` 2026-12-07: [tb/pio_sm_tb.sv](../tb/pio_sm_tb.sv) 11 frames, 0 errors |
-| Host load, assembler, shell swap | not yet | Reset image only. [info.yaml](../info.yaml) does not list `pio_sm.sv` |
+| Assembler and tick model | simulated | [sw/uart_tx.asm](../sw/uart_tx.asm), [sw/pio_model.py](../sw/pio_model.py). `make model` matches the reset image and the directed frames |
+| Host load and shell swap | not yet | Reset image only. [info.yaml](../info.yaml) does not list `pio_sm.sv` |
 
 Exit criteria remain: the engine inside `tt_um_abhictrl_protocol_emulator`, a host reload after `rst_n`, an assembler plus a cycle-accurate model, and the UART program loaded that way. SPI and I2C are later programs on this encoding. Rules: [competition.md](competition.md).
 
