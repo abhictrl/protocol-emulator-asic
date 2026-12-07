@@ -2,7 +2,7 @@
 
 One state machine that bit-bangs pins. The shape follows the RP2040 PIO: a program counter, a scratch register, an output shift register, and a clock divider. It is not a CPU. A second machine is a later addition. SPI and I2C are later programs on this encoding, not new opcodes.
 
-Nothing in this file is claimed as simulated RTL until [milestones.md](milestones.md) says the engine has passed.
+The UART transmit program below has passed in [src/pio_sm.sv](../src/pio_sm.sv) under [tb/pio_sm_tb.sv](../tb/pio_sm_tb.sv): 11 frames, 0 errors, `make verify` on 2026-12-07. That bench powers up with the program already in memory. The host load path in the last section is not wired, and the Tiny Tapeout shell still instantiates `uart_tx`.
 
 ## Registers
 

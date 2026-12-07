@@ -1,0 +1,164 @@
+`default_nettype none
+
+// pio_sm.sv
+// One pin state machine. Encoding and the UART program: docs/isa.md.
+//
+// On each tick (every CLK_DIV clocks) instant instructions run first, then
+// one scheduling instruction holds the pins for 1+delay ticks. pull stalls
+// without moving pc when din_valid is low.
+
+module pio_sm #(
+    parameter int CLK_DIV = 434,
+    parameter bit LOAD_UART_IMAGE = 1'b1
+) (
+    input  logic       clk,
+    input  logic       rst_n,
+    input  logic [7:0] din,
+    input  logic       din_valid,
+    output logic       din_ready,
+    output logic [4:0] pins,
+    output logic [4:0] pindirs
+);
+
+    localparam int DIV_W = $clog2(CLK_DIV);
+
+    logic [15:0]       imem [0:31];
+    logic [4:0]        pc;
+    logic [7:0]        x_reg;
+    logic [7:0]        osr;
+    logic [4:0]        pins_q;
+    logic [4:0]        dirs_q;
+    logic [4:0]        hold;
+    logic [DIV_W-1:0]  div_cnt;
+
+    logic [4:0]        pc_n;
+    logic [7:0]        x_n;
+    logic [7:0]        osr_n;
+    logic [4:0]        pins_n;
+    logic [4:0]        dirs_n;
+    logic [4:0]        hold_n;
+    logic              take_din;
+    logic              stepped;
+    logic [15:0]       iw;
+
+    assign pins    = pins_q;
+    assign pindirs = dirs_q;
+
+    always_comb begin
+        pc_n     = pc;
+        x_n      = x_reg;
+        osr_n    = osr;
+        pins_n   = pins_q;
+        dirs_n   = dirs_q;
+        hold_n   = '0;
+        take_din = 1'b0;
+        stepped  = 1'b0;
+        iw       = '0;
+
+        if (hold != 5'd0) begin
+            hold_n  = hold - 5'd1;
+            stepped = 1'b1;
+        end else begin
+            for (int step = 0; step < 32; step++) begin
+                if (!stepped) begin
+                    iw = imem[pc_n];
+                    unique case (iw[15:13])
+                        3'b000: begin
+                            if (iw[7:5] == 3'b001) begin
+                                pc_n = (x_n == 8'd0) ? iw[4:0] : (pc_n + 5'd1);
+                            end else if (iw[7:5] == 3'b010) begin
+                                if (x_n != 8'd0) begin
+                                    x_n  = x_n - 8'd1;
+                                    pc_n = iw[4:0];
+                                end else begin
+                                    pc_n = pc_n + 5'd1;
+                                end
+                            end else begin
+                                pc_n = iw[4:0];
+                            end
+                        end
+                        3'b001: begin
+                            if (iw[7:5] == 3'b000) begin
+                                pins_n  = iw[4:0];
+                                pc_n    = pc_n + 5'd1;
+                                hold_n  = iw[12:8];
+                                stepped = 1'b1;
+                            end else if (iw[7:5] == 3'b001) begin
+                                dirs_n  = iw[4:0];
+                                pc_n    = pc_n + 5'd1;
+                                hold_n  = iw[12:8];
+                                stepped = 1'b1;
+                            end else if (iw[7:5] == 3'b010) begin
+                                x_n  = {3'b000, iw[4:0]};
+                                pc_n = pc_n + 5'd1;
+                            end else begin
+                                pc_n = pc_n + 5'd1;
+                            end
+                        end
+                        3'b010: begin
+                            pins_n[0] = osr_n[0];
+                            osr_n     = {1'b0, osr_n[7:1]};
+                            pc_n      = pc_n + 5'd1;
+                            hold_n    = iw[12:8];
+                            stepped   = 1'b1;
+                        end
+                        3'b011: begin
+                            if (!din_valid) begin
+                                stepped = 1'b1;
+                            end else begin
+                                osr_n    = din;
+                                take_din = 1'b1;
+                                pc_n     = pc_n + 5'd1;
+                            end
+                        end
+                        default: begin
+                            pc_n = pc_n + 5'd1;
+                        end
+                    endcase
+                end
+            end
+        end
+    end
+
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            pc        <= '0;
+            x_reg     <= '0;
+            osr       <= '0;
+            pins_q    <= 5'b00001;
+            dirs_q    <= '0;
+            hold      <= '0;
+            div_cnt   <= '0;
+            din_ready <= 1'b0;
+            for (int i = 0; i < 32; i++) begin
+                imem[i] <= 16'h0000;
+            end
+            if (LOAD_UART_IMAGE) begin
+                imem[0] <= 16'h6000; // pull
+                imem[1] <= 16'h2000; // set pins, 0
+                imem[2] <= 16'h2047; // set x, 7
+                imem[3] <= 16'h4000; // out
+                imem[4] <= 16'h0043; // jmp x--, 3
+                imem[5] <= 16'h2001; // set pins, 1
+                imem[6] <= 16'h0000; // jmp 0
+            end
+        end else begin
+            din_ready <= 1'b0;
+            if (div_cnt == CLK_DIV[DIV_W-1:0] - 1'b1) begin
+                div_cnt   <= '0;
+                pc        <= pc_n;
+                x_reg     <= x_n;
+                osr       <= osr_n;
+                pins_q    <= pins_n;
+                dirs_q    <= dirs_n;
+                hold      <= hold_n;
+                din_ready <= take_din;
+            end else begin
+                div_cnt <= div_cnt + 1'b1;
+            end
+        end
+    end
+
+endmodule
+
+`default_nettype wire

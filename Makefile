@@ -25,6 +25,8 @@ UART_SRC  := src/uart_tx.sv
 UART_TB   := tb/uart_tx_tb.sv
 TT_SRC    := src/uart_tx.sv src/tt_um_abhictrl_protocol_emulator.sv
 TT_TB     := tb/tt_um_tb.sv
+PIO_SRC   := src/pio_sm.sv
+PIO_TB    := tb/pio_sm_tb.sv
 
 WD_JSON   := $(wildcard docs/wavedrom/*.json)
 WD_SVG    := $(patsubst docs/wavedrom/%.json,docs/img/%.svg,$(WD_JSON))
@@ -35,11 +37,12 @@ ifeq ($(DUMP_VCD),1)
 VERILATOR_COMMON += -DDUMP_VCD --trace
 endif
 
-.PHONY: lint sim sim-uart sim-tt verify docs clean
+.PHONY: lint sim sim-uart sim-tt sim-pio verify docs clean
 
 lint:
 	$(VERILATOR) --lint-only -Wall $(UART_SRC)
 	$(VERILATOR) --lint-only -Wall --top-module tt_um_abhictrl_protocol_emulator $(TT_SRC)
+	$(VERILATOR) --lint-only -Wall --top-module pio_sm $(PIO_SRC)
 
 sim-uart:
 	mkdir -p obj_dir/uart_tx_tb
@@ -51,7 +54,12 @@ sim-tt:
 	$(VERILATOR) $(VERILATOR_COMMON) --Mdir obj_dir/tt_um_tb --top-module tt_um_tb $(TT_SRC) $(TT_TB)
 	./obj_dir/tt_um_tb/Vtt_um_tb
 
-sim: sim-uart sim-tt
+sim-pio:
+	mkdir -p obj_dir/pio_sm_tb
+	$(VERILATOR) $(VERILATOR_COMMON) --Mdir obj_dir/pio_sm_tb --top-module pio_sm_tb $(PIO_SRC) $(PIO_TB)
+	./obj_dir/pio_sm_tb/Vpio_sm_tb
+
+sim: sim-uart sim-tt sim-pio
 
 verify: lint sim
 
