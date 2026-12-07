@@ -25,9 +25,9 @@ Pulled ahead of Milestone 2 after the November 9, 2026 announcement confirming 8
 
 ## Milestone 2 — Reloadable I/O engine
 
-Not started. No instruction set, program counter, instruction memory, host loader, or assembler in this repo yet.
+The instruction set is written. No state machine, program counter, instruction memory, host loader, or assembler is in the RTL yet.
 
-Exit criteria: a reloadable programmable I/O engine inside `tt_um_abhictrl_protocol_emulator` at 50–60 MHz, a documented host program load/reload path after `rst_n`, an assembler (plus cycle-accurate reference model), and a verified UART transmit program. The instruction set is general pin I/O so SPI modes 0–3, I2C (100 kHz / 400 kHz), and additional protocols land as firmware programs on the same engine. Rules: [competition.md](competition.md).
+The encoding, the divider, the UART transmit program, and the host load stream are in [isa.md](isa.md). Exit criteria remain: that engine inside `tt_um_abhictrl_protocol_emulator` at 50 MHz, a host reload after `rst_n`, an assembler plus a cycle-accurate model, and a verified UART transmit program. SPI modes 0–3 and I2C at 100 kHz and 400 kHz are later programs on this encoding. Rules: [competition.md](competition.md).
 
 ## Milestone 3 — Assertions, differential random tests, and gate-level verification
 

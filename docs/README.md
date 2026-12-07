@@ -7,6 +7,7 @@ Design notes, diagrams, and verification evidence for the protocol emulator. The
 | Doc | What it covers |
 | --- | --- |
 | [uart_tx.md](uart_tx.md) | Milestone 1 transmitter: interface, baud math, FSM, datapath, timing |
+| [isa.md](isa.md) | Pin-engine instruction set. Not a claim that the engine RTL exists |
 | [verification.md](verification.md) | Self-checking testbench, how to run it, last passing result |
 | [milestones.md](milestones.md) | Checklist and evidence. Items are checked only after a passing run |
 | [competition.md](competition.md) | Organizer rules: area, pins, clock, protocols, submission. Not a claim about the RTL |
