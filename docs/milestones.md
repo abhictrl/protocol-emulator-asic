@@ -34,7 +34,24 @@ The shell loads and runs the UART transmit program. SPI and I2C programs are not
 | Assembler and tick model | simulated | [sw/uart_tx.asm](../sw/uart_tx.asm), [sw/pio_model.py](../sw/pio_model.py) |
 | Host load and shell swap | simulated | [src/tt_um_abhictrl_protocol_emulator.sv](../src/tt_um_abhictrl_protocol_emulator.sv), [tb/tt_um_tb.sv](../tb/tt_um_tb.sv): load, frame `0xA5`, reset clears the program, reload, frame `0x55` |
 
-A second state machine, and programs for SPI and I2C, are later commits on this encoding. Rules: [competition.md](competition.md).
+## Execution plan to 18 January 2027
+
+Baseline, 2026-12-14: `2c30d96` passed local `make verify` (34 fixed UART frames, two shell loads, 11 pin-engine frames and the assembler/model). GitHub [RTL test](https://github.com/abhictrl/protocol-emulator-asic/actions/runs/47771777679) passed. The [8x4 build](https://github.com/abhictrl/protocol-emulator-asic/actions/runs/47771777729) **failed** after routing: `GDS_logs`, `55-openroad-stapostpnr/summary.rpt`, `nom_slow_1p08V_125C` reports −8.3675 ns setup slack, 36 register-to-register setup violations and 17 slew violations. `max.rpt` starts the worst path at `u_pio.pc[2]`. Precheck, GLS and viewer were skipped. The earlier fixed transmitter layout is not evidence for this engine.
+
+Work in this order. Each change gets a focused test, `make verify`, a scratch mutation for a new checker, updated evidence, `git diff --check`, then a separate commit and push to `origin/main`. Confirm the remote SHA. Check `gh run list --commit "$(git rev-parse HEAD)"` and `gh run view RUN_ID --log-failed` for failures. Markdown-only pushes skip GDS. Track physical results by RTL revision; do not count an in-progress build as a pass.
+
+1. **P0 — recover the 20 ns instruction path.** Split the four dependent reads across clocks; keep the 66-byte image, 434-clock UART bits and tick-edge input sampling. Define and test the instruction budget at divider 1, the four-step cutoff, delayed holds, stalls, back-to-back pulls, pause and reset. Compare model and RTL, including a byte presented only on the tick. Inspect the next `gds` post-route setup/hold and slew reports; require a passing build, `precheck` and `gl_test` before expanding hardware. Revisit the path if still red; don't waive timing or silently lower the clock.
+2. **P0 — finish the existing toolchain and its tests.** Can proceed during hardening. Support the encoded 0–31 delays, model `pindirs`, reject malformed or out-of-range operands instead of truncating, and generate the host stream from assembly. Check exact bytes, word 31, PC wrap, ignored extra writes, reset/reload and pin traces with `make model`, `make sim-tt` and `make verify`. Use replayable model-vs-RTL vectors before growing the ISA.
+3. **P1 — pin input and host contract** (after 1–2). Resolve the collision between `pindirs[1:0]` and host controls, specify synchronized input sampling, waits/branches and how received bytes and consumption are exposed. `out` currently only changes pin 0; work out how to clock data without overwriting it. Document encodings and pin assignments in `isa.md`, `info.yaml` and `info.md` before relying on them. Test stall/resume, safe reset, no drive on host pins and host readback in the model, RTL and shell. Recheck 8x4 timing/area after RTL changes.
+4. **P1 — protocol examples**, each using the same loader, assembler and independent pin-level checker. Run `make verify` and `(cd test && make)` with Icarus and `test/requirements.txt` installed. Add each checker to regression before moving on.
+   - UART: retain 115200 TX and add RX; check idle/start, sample phase, LSB order, stop/framing errors and consecutive characters at common baud settings.
+   - SPI controller: modes 0–3; verify CS boundaries, CPOL idle, CPHA launch/sample edges, eight clocks and known MOSI/MISO bytes against a peripheral model.
+   - I2C controller: 100 and 400 kHz; check SCL periods and high/low widths at 50 MHz, START, address, data, ACK/NACK and STOP with a pull-up model. Check that SDA/SCL only drive low or release. Document external pull-ups and limitations.
+   - Flexibility demo: choose a fourth program (e.g. PS/2) that fits the proven engine and check its wire trace without a dedicated protocol block.
+5. **P1 — M3 and release regression.** Add assertions for reset, hold, divider, PC and handshakes; differential tests with logged seeds, bounded runs, stalled inputs and reloads. Exercise each protocol through the top-level pins, including the gate test. Require zero mismatches and demonstrate checker failures on scratch mutations. Report only formal properties actually proved; document scope, commands and gaps in [verification.md](verification.md).
+6. **P1 — M4 and handoff.** Freeze a candidate, reproduce `make verify` and cocotb from a clean checkout, run `make docs` for changed waveforms, check the datasheet workflow and archive the exact SHA, constraints, utilization, timing reports and links to green 8x4 GDS, precheck, `gl_test` and viewer jobs. Local GLS: `(cd test && GATES=yes make)` with matching PDK and netlist. Finish the submission checklist below, including a runnable host example and AI-use disclosure; owner reviews and submits before the deadline.
+
+**Scope limits:** controller roles first. A second state machine, target modes and concurrent protocols are bonuses subject to measured slack and area. SRAM and local hardening are fallbacks below. USB and Ethernet are stretch goals only after required protocols and green precheck + GLS; no silicon or board claims from simulation. See [competition.md](competition.md) for rules.
 
 ## Milestone 3 — Assertions, differential random tests, and gate-level verification
 
@@ -46,15 +63,15 @@ Not started for the finished engine. The bring-up shell already has a passing 8x
 
 ## Submission
 
-All open. Deadline **18 January 2027**. The same list is in [competition.md](competition.md).
+Deadline **18 January 2027**. Status here is for the final candidate, not bring-up.
 
 | Item | Status |
 | --- | --- |
-| Public repository | not yet |
+| Public repository | public on 2026-12-14 (`gh repo view --json visibility`); recheck at release |
 | Passing Tiny Tapeout 8x4 GDS precheck & GLS | not yet |
-| Architecture and instruction-set doc | not yet |
-| Assembler | not yet |
-| UART, SPI, and I2C example programs | not yet |
-| Verification write-up | not yet |
+| Architecture and instruction-set doc | partial: TX engine and loader |
+| Assembler | partial: UART reset image matched |
+| UART, SPI, and I2C example programs | partial: UART TX only |
+| Verification write-up | partial: directed tests |
 | AI-usage note | not yet |
 | Pmod and external-parts notes | not yet |

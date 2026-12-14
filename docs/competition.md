@@ -96,15 +96,4 @@ A video or demo is optional. The repository can stay private until submission.
 
 Use the Tiny Tapeout flow (`TinyTapeout/tt-gds-action@ttihp27a` with `pdk: ihp-sg13cmos5l`). That is how winning designs go onto the shuttle. GitHub Actions has a 6-hour limit; if a larger 8x4 run hits that limit, run the same flow locally ([local hardening](https://tinytapeout.com/guides/local-hardening/)) and submit via Tiny Tapeout's custom GDS action (still passing precheck).
 
-The checklist below is open. Nothing on it is done yet.
-
-| Item | Status |
-| --- | --- |
-| Public repository | not yet |
-| Passing Tiny Tapeout 8x4 GDS precheck & GLS | not yet |
-| Architecture and instruction-set doc | not yet |
-| Assembler | not yet |
-| UART, SPI, and I2C example programs | not yet |
-| Verification write-up | not yet |
-| AI-usage note | not yet |
-| Pmod and external-parts notes | not yet |
+Track the [execution plan and submission checklist](milestones.md#submission) in one place.
