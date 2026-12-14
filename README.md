@@ -33,6 +33,7 @@ Design notes: [docs/README.md](docs/README.md). [Execution plan and milestone ev
 make lint      # Verilator -Wall on uart_tx, pio_sm and the shell
 make sim       # four self-checking benches including model/RTL traces
 make verify    # lint, simulation and assembler/model checks
+python3 sw/pio_model.py --assemble sw/uart_tx.asm --divider 434  # 66 load bytes in hex
 make docs      # render WaveDrom JSON in docs/wavedrom/ to docs/img/
 ```
 

@@ -84,6 +84,18 @@ Divider 434. One tick is one bit. `pull` stalls with the line high until the hos
 
 Addresses 7..31 are `16'h0000` (`jmp 0`) in the hand-written image. They are not reached.
 
+## Assembling a host image
+
+From the repository root:
+
+```sh
+python3 sw/pio_model.py --assemble sw/uart_tx.asm --divider 434
+```
+
+The output is 66 space-separated hex bytes in write order, starting `b2 01 00 60 00 20`. Drive the **byte values**, not the ASCII characters. Python callers can use `load_stream(assemble(source), divider)` to get `bytes`. The divider must be 1–65535; this command does not communicate with a board.
+
+Write one instruction per line, labels on their own lines (`loop:`), and comments after `;`. Use `jmp loop`, `jmp x--, loop` or `jmp x==0, loop`. Addresses and immediates are 0–31 (decimal, `0x` or `0b`). A program occupies 1–32 words; unused words are `jmp 0`. The optional `[delay]` suffix is valid only on scheduling instructions: `set pins, 4 [1]` lasts two ticks, `set pindirs, 16 [2]` three, and `out [31]` 32. Invalid operands, duplicate labels and oversized programs are errors.
+
 ## Host load
 
 `rst_n` low clears the shell's 32 instruction words. Hold `run` low until all bytes are loaded; there is no hardware interlock on partial images.

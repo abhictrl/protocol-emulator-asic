@@ -34,10 +34,13 @@ The shell loads and runs the UART transmit program. SPI and I2C programs are not
 | Assembler and tick model | simulated | [sw/uart_tx.asm](../sw/uart_tx.asm), [sw/pio_model.py](../sw/pio_model.py) |
 | Host load and shell swap | simulated | [src/tt_um_abhictrl_protocol_emulator.sv](../src/tt_um_abhictrl_protocol_emulator.sv), [tb/tt_um_tb.sv](../tb/tt_um_tb.sv): load, frame `0xA5`, reset clears the program, reload, frame `0x55` |
 | Split instruction path (plan step 1) | simulated; physical result open | `make verify`, 2026-12-14: UART regressions passed; 3565 model/RTL clocks and three detected scratch faults. Two reads per clock, four steps per tick at divider ≥ 2, two at divider 1. [Evidence](verification.md) |
+| Assembler and host images (plan step 2) | verified locally for current ISA | `make verify`, 2026-12-14: six unit tests including rejected operands and exact load bytes. Cocotb/Verilator passed both shell tests, including delays, excess strobe and wrap. [CLI](isa.md#assembling-a-host-image) |
 
 ## Execution plan to 18 January 2027
 
 Baseline, 2026-12-14: `2c30d96` passed local `make verify` (34 fixed UART frames, two shell loads, 11 pin-engine frames and the assembler/model). GitHub [RTL test](https://github.com/abhictrl/protocol-emulator-asic/actions/runs/47771777679) passed. The [8x4 build](https://github.com/abhictrl/protocol-emulator-asic/actions/runs/47771777729) **failed** after routing: `GDS_logs`, `55-openroad-stapostpnr/summary.rpt`, `nom_slow_1p08V_125C` reports −8.3675 ns setup slack, 36 register-to-register setup violations and 17 slew violations. `max.rpt` starts the worst path at `u_pio.pc[2]`. Precheck, GLS and viewer were skipped. The earlier fixed transmitter layout is not evidence for this engine.
+
+**Next gate:** `edd7a26` passed [verify](https://github.com/abhictrl/protocol-emulator-asic/actions/runs/49323515680) and [RTL cocotb](https://github.com/abhictrl/protocol-emulator-asic/actions/runs/49323515999). Check the [split-engine physical build](https://github.com/abhictrl/protocol-emulator-asic/actions/runs/49323515858) and rerun with the expanded pin tests before step 3. Step 2 is complete for the current ISA.
 
 Work in this order. Each change gets a focused test, `make verify`, a scratch mutation for a new checker, updated evidence, `git diff --check`, then a separate commit and push to `origin/main`. Confirm the remote SHA. Check `gh run list --commit "$(git rev-parse HEAD)"` and `gh run view RUN_ID --log-failed` for failures. Markdown-only pushes skip GDS. Track physical results by RTL revision; do not count an in-progress build as a pass.
 
@@ -71,7 +74,7 @@ Deadline **18 January 2027**. Status here is for the final candidate, not bring-
 | Public repository | public on 2026-12-14 (`gh repo view --json visibility`); recheck at release |
 | Passing Tiny Tapeout 8x4 GDS precheck & GLS | not yet |
 | Architecture and instruction-set doc | partial: TX engine and loader |
-| Assembler | partial: UART reset image matched |
+| Assembler | verified for current ISA; extend with step 3 |
 | UART, SPI, and I2C example programs | partial: UART TX only |
 | Verification write-up | partial: directed tests |
 | AI-usage note | not yet |

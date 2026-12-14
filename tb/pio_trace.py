@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "sw"))
-from pio_model import Machine, assemble, encode  # noqa: E402
+from pio_model import Machine, assemble, load_stream  # noqa: E402
 
 
 def emit(machine, *, reset=False, write=None, run=False, data=None, ready=False):
@@ -23,9 +23,11 @@ def emit(machine, *, reset=False, write=None, run=False, data=None, ready=False)
 def trace(program, divider, inputs):
     machine = Machine(program, divider)
     emit(machine, reset=True)
-    for word in [divider, *program]:
-        emit(machine, write=word & 255)
-        emit(machine, write=word >> 8)
+    stream = load_stream(program, divider or 1)
+    if divider == 0:  # inject the invalid divider to test the RTL fallback
+        stream = b"\x00\x00" + stream[2:]
+    for value in stream:
+        emit(machine, write=value)
     emit(machine, write=0xff)  # ignored after byte 66
 
     for i, data in enumerate(inputs):
@@ -47,9 +49,7 @@ def main():
     # A stall at the second instruction must retain the first set x.
     branch = assemble("set x, 2\npull\njmp x--, 4\nset pins, 7\nout\njmp 0")
     cutoff = assemble("set x, 1\njmp 2\nset x, 3\njmp 4\nset pins, 30\njmp 0")
-    delay = assemble("set pindirs, 16\npull\nout\nset pins, 2\njmp 0")
-    delay[0] = encode(1, 2, 1, 16)
-    delay[2] = encode(2, 31, 0, 0)
+    delay = assemble("set pindirs, 16 [2]\npull\nout [31]\nset pins, 2\njmp 0")
     wrap = assemble("jmp 31\n" + "jmp 0\n" * 30 + "set pins, 23")
     for divider in (0, 1, 2, 5):
         for program in (pulls, branch, cutoff, delay, wrap):

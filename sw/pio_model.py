@@ -7,8 +7,10 @@ The assembled UART program is checked against the reset image in src/pio_sm.sv.
 
 from __future__ import annotations
 
+import argparse
 import pathlib
 import re
+import struct
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -19,22 +21,30 @@ DIRECTED = (0x00, 0xFF, 0x55, 0xAA, 0x01, 0x80, 0xA5)
 
 
 def encode(op: int, delay: int, a: int, b: int) -> int:
-    return ((op & 7) << 13) | ((delay & 31) << 8) | ((a & 7) << 5) | (b & 31)
+    if not (0 <= op < 8 and 0 <= delay < 32 and 0 <= a < 8 and 0 <= b < 32):
+        raise ValueError("instruction field out of range")
+    return (op << 13) | (delay << 8) | (a << 5) | b
 
 
 def assemble(text: str) -> list[int]:
     lines: list[tuple[str, str]] = []
     labels: dict[str, int] = {}
-    for raw in text.splitlines():
+    for number, raw in enumerate(text.splitlines(), 1):
         line = raw.split(";", 1)[0].strip()
         if not line:
             continue
+        context = f"line {number}: {raw.strip()}"
         if line.endswith(":"):
-            labels[line[:-1].strip()] = len(lines)
+            label = line[:-1].strip()
+            if not re.fullmatch(r"[A-Za-z_]\w*", label) or label in labels:
+                raise ValueError(f"invalid or duplicate label at {context}")
+            if len(lines) >= 32:
+                raise ValueError(f"label outside memory at {context}")
+            labels[label] = len(lines)
             continue
-        lines.append((line, raw))
-    if len(lines) > 32:
-        raise SystemExit(f"program is {len(lines)} instructions; the memory holds 32")
+        lines.append((line, context))
+    if not 1 <= len(lines) <= 32:
+        raise ValueError(f"expected 1..32 instructions, got {len(lines)}")
 
     words = [0] * 32
     for addr, (line, raw) in enumerate(lines):
@@ -42,35 +52,50 @@ def assemble(text: str) -> list[int]:
     return words
 
 
-def resolve(token: str, labels: dict[str, int], raw: str) -> int:
-    if token in labels:
-        return labels[token]
+def field(token: str, raw: str) -> int:
     try:
-        return int(token, 0)
+        value = int(token, 0)
     except ValueError as exc:
-        raise SystemExit(f"unknown target {token!r} in {raw}") from exc
+        raise ValueError(f"unknown operand {token!r} at {raw}") from exc
+    if not 0 <= value <= 31:
+        raise ValueError(f"operand outside 0..31 at {raw}")
+    return value
 
 
 def assemble_line(line: str, labels: dict[str, int], raw: str) -> int:
-    parts = [p.strip() for p in line.replace(",", " ").split()]
-    op = parts[0]
-    if op == "pull":
+    suffix = re.search(r"\s*\[([^\[\]]+)\]$", line)
+    delay = 0
+    if suffix:
+        delay = field(suffix[1], raw)
+        line = line[:suffix.start()]
+    if line == "out":
+        return encode(0b010, delay, 0, 0)
+    assignment = re.fullmatch(r"set\s+(pins|pindirs|x)(?:\s*,\s*|\s+)(\S+)", line)
+    if assignment and assignment[1] != "x":
+        dest = 0 if assignment[1] == "pins" else 1
+        return encode(0b001, delay, dest, field(assignment[2], raw))
+    if suffix:
+        raise ValueError(f"delay requires a scheduling instruction at {raw}")
+    if assignment:
+        return encode(0b001, 0, 2, field(assignment[2], raw))
+    if line == "pull":
         return encode(0b011, 0, 0, 0)
-    if op == "out":
-        return encode(0b010, 0, 0, 0)
-    if op == "set":
-        dest = {"pins": 0, "pindirs": 1, "x": 2}[parts[1]]
-        imm = int(parts[2], 0)
-        if not 0 <= imm <= 31:
-            raise SystemExit(f"immediate out of range in {raw}")
-        return encode(0b001, 0, dest, imm)
-    if op == "jmp":
-        if parts[1] == "x--":
-            return encode(0b000, 0, 0b010, resolve(parts[2], labels, raw))
-        if parts[1] == "x==0":
-            return encode(0b000, 0, 0b001, resolve(parts[2], labels, raw))
-        return encode(0b000, 0, 0b000, resolve(parts[1], labels, raw))
-    raise SystemExit(f"unknown instruction {raw}")
+    branch = re.fullmatch(r"jmp\s+(?:(x--|x==0)(?:\s*,\s*|\s+))?(\S+)", line)
+    if branch:
+        cond = {None: 0, "x==0": 1, "x--": 2}[branch[1]]
+        target = branch[2]
+        addr = labels[target] if target in labels else field(target, raw)
+        return encode(0b000, 0, cond, addr)
+    raise ValueError(f"invalid instruction at {raw}")
+
+
+def load_stream(program: list[int], divider: int) -> bytes:
+    """Pack one full host image: divider then 32 words, low byte first."""
+    if not 1 <= divider <= 65535:
+        raise ValueError("divider must be in 1..65535")
+    if len(program) != 32 or any(not 0 <= word <= 65535 for word in program):
+        raise ValueError("expected 32 unsigned 16-bit words")
+    return struct.pack("<33H", divider, *program)
 
 
 class Machine:
@@ -176,6 +201,19 @@ def rtl_image() -> list[int]:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description="Check the UART model or emit a host image.")
+    parser.add_argument("--assemble", type=pathlib.Path, help="print 66 hexadecimal load bytes")
+    parser.add_argument("--divider", type=int, help="clocks per tick (1..65535)")
+    args = parser.parse_args()
+    if args.assemble is not None or args.divider is not None:
+        if args.assemble is None or args.divider is None:
+            parser.error("provide --assemble and --divider together")
+        try:
+            print(load_stream(assemble(args.assemble.read_text()), args.divider).hex(" "))
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
+        return 0
+
     program = assemble(ASM_PATH.read_text())
     image = rtl_image()
     if program != image:

@@ -2,7 +2,7 @@
 
 `make verify` runs Verilator lint, four self-checking SystemVerilog benches and the Python assembler/model checks.
 
-Tiny Tapeout cocotb ([test/test.py](../test/test.py), [test/tb.v](../test/tb.v)) loads the assembled UART image and checks `0xA5` at the pins. It runs in GitHub Actions RTL (`test.yaml`) and post-PnR gate-level simulation (`gds.yaml` / `gl_test`). See [milestones.md](milestones.md) for revision-specific results.
+Tiny Tapeout cocotb ([test/test.py](../test/test.py), [test/tb.v](../test/tb.v)) loads the assembled UART image and checks `0xA5` at the pins. A second program checks holds, output enables, word 31 wrap and an excess load byte using only the shell pins. These tests are shared by GitHub Actions RTL (`test.yaml`) and post-PnR gate-level simulation (`gds.yaml` / `gl_test`). See [milestones.md](milestones.md) for revision-specific results.
 
 This is directed and lightly random simulation. It is not formal verification. Assertions and formal checks are Milestone 3.
 
@@ -71,6 +71,7 @@ Tiny Tapeout cocotb (runs in GitHub Actions `test.yaml` and `gds.yaml` `gl_test`
 
 ```sh
 (cd test && make)           # RTL simulation
+(cd test && make SIM=verilator EXTRA_ARGS=--timing && python -m cocotb_tools.check_results results.xml)
 (cd test && GATES=yes make) # Gate-level simulation (requires PDK + gate_level_netlist.v)
 ```
 
@@ -79,6 +80,8 @@ Tiny Tapeout cocotb (runs in GitHub Actions `test.yaml` and `gds.yaml` `gl_test`
 On 2026-09-30 a scratch copy of `src/uart_tx.sv` (not the file in `src/`) changed `shift_reg >> 1` to `shift_reg << 1`. The bench failed: first mismatch was frame `0xFF` bit 2, `tx` was 0 and the golden value was 1, then `$fatal` after too many errors (exit code 1). The repo RTL was not modified. This only shows the bench can see a bit-order bug. It is not a coverage metric.
 
 On 2026-12-14 the differential bench rejected three separate scratch copies of `pio_sm.sv`: keeping speculative `x` on a stalled pull, moving the divider comparison one clock late, and dropping the high byte of instruction 31. All failed with a trace mismatch.
+
+The same day, forcing all assembled delays to zero in memory failed three independent unit tests: instruction fields, last-address image and pin timing.
 
 ## Last verified
 
@@ -90,5 +93,6 @@ On 2026-12-14 the differential bench rejected three separate scratch copies of `
 | `uart_tx_tb` (100 MHz, `CLKS_PER_BIT=868`) | `TEST PASSED`, 34 frames, 0 errors, 8680 clocks/frame, `$finish` at 3 ms |
 | `tt_um_tb`, `pio_sm_tb` (50 MHz, divider 434) | `TEST PASSED`, two shell loads and 11 standalone engine frames |
 | `pio_trace_tb` | `TEST PASSED`, 3565 model/RTL clocks |
-| Python model | seven directed bytes and three consecutive frames; reset image matched |
+| Python model | seven directed bytes and three consecutive frames; reset image matched; six unit tests passed |
+| Local cocotb RTL | Verilator 5.052, Python 3.13, cocotb 2.0.1: UART and delay/wrap tests both passed; results XML checked |
 | GDS / Precheck / GLS | **not yet verified** for the split engine |

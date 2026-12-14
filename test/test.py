@@ -9,19 +9,10 @@ from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, FallingEdge
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "sw"))
-from pio_model import ASM_PATH, assemble  # noqa: E402
+from pio_model import ASM_PATH, assemble, load_stream  # noqa: E402
 
 CLKS_PER_BIT = 434
 BITS_PER_FRM = 10
-
-
-def load_stream() -> list[int]:
-    words = assemble(ASM_PATH.read_text())
-    stream = [0xB2, 0x01]
-    for word in words:
-        stream.append(word & 0xFF)
-        stream.append((word >> 8) & 0xFF)
-    return stream
 
 
 async def write_byte(dut, value: int) -> None:
@@ -32,8 +23,8 @@ async def write_byte(dut, value: int) -> None:
     await FallingEdge(dut.clk)
 
 
-async def load_program(dut) -> None:
-    for value in load_stream():
+async def load_program(dut, source, divider) -> None:
+    for value in load_stream(assemble(source), divider):
         await write_byte(dut, value)
 
 
@@ -65,9 +56,7 @@ async def send(dut, byte: int) -> None:
     await check_frame(dut, byte)
 
 
-@cocotb.test()
-async def test_uart_program(dut):
-    """Load the UART program through the host port and check one frame."""
+async def reset(dut):
     clock = Clock(dut.clk, 20, unit="ns")
     cocotb.start_soon(clock.start())
 
@@ -81,7 +70,31 @@ async def test_uart_program(dut):
     await FallingEdge(dut.clk)
 
     assert int(dut.uo_out.value) & 1 == 1
-    await load_program(dut)
+
+
+@cocotb.test()
+async def test_uart_program(dut):
+    """Load the UART program through the host port and check one frame."""
+    await reset(dut)
+    await load_program(dut, ASM_PATH.read_text(), CLKS_PER_BIT)
     await send(dut, 0xA5)
     await FallingEdge(dut.clk)
     assert int(dut.uo_out.value) & 1 == 1
+
+
+@cocotb.test()
+async def test_delays_and_wrap(dut):
+    """Check programmed holds and word 31 wrap using only external pins."""
+    await reset(dut)
+    source = "set pins, 4 [1]\nset pindirs, 16 [2]\njmp 31\n"
+    source += "jmp 0\n" * 28 + "set pindirs, 0"
+    divider = 5
+    await load_program(dut, source, divider)
+    await write_byte(dut, 0xff)  # byte 67 must not overwrite word 0
+    dut.uio_in.value = 0x02
+    for cycle in range(1, 14 * divider):
+        await FallingEdge(dut.clk)
+        tick = cycle // divider
+        assert int(dut.uo_out.value) == (4 if tick else 1), cycle
+        assert int(dut.uio_out.value) == 0, cycle
+        assert int(dut.uio_oe.value) == (16 if tick % 6 in (3, 4, 5) else 0), cycle

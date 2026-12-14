@@ -69,6 +69,7 @@ sim: sim-uart sim-tt sim-pio sim-trace
 
 model:
 	python3 sw/pio_model.py
+	python3 -B -m unittest discover -s sw
 
 verify: lint sim model
 
