@@ -3,13 +3,9 @@
 // pio_sm.sv
 // One pin state machine. Encoding and the UART program: docs/isa.md.
 //
-// On each tick (every CLK_DIV clocks) at most MAX_CHAIN instructions run,
-// instant ones first, then one scheduling instruction that holds the pins
-// for 1+delay ticks. pull stalls without moving pc when din_valid is low.
-//
-// MAX_CHAIN is 4 because that chain is one cycle of logic. The UART program
-// uses three (jmp, pull, set pins). A 32-deep chain synthesizes to tens of
-// thousands of gates and does not place on an 8x4 tile.
+// Two dependent instruction reads per clock. At dividers >= 2, prepare
+// up to two instant steps before the tick, then finish on the tick itself.
+// Divider 1 has no preparation clock and runs only two steps per tick.
 
 module pio_sm #(
     parameter int CLK_DIV = 434,
@@ -40,8 +36,11 @@ module pio_sm #(
     logic [4:0]        word_i;
     logic [15:0]       div_lim;
 
-    // Longest UART chain is jmp + pull + set pins. Four leaves one spare step.
-    localparam int MAX_CHAIN = 4;
+    logic              tick;
+    logic              use_prep;
+    logic [4:0]        prep_pc, stall_pc, stall_pc_n;
+    logic [7:0]        prep_x, stall_x, stall_x_n;
+    logic              prep_pull;
 
     logic [4:0]        pc_n;
     logic [7:0]        x_n;
@@ -57,23 +56,29 @@ module pio_sm #(
     assign pindirs = dirs_q;
     assign div_lim = (div_reg == 16'd0) ? 16'd1 : div_reg;
     assign word_i  = nwritten[5:1] - 5'd1;
+    assign tick    = use_prep || (div_lim == 16'd1);
 
     always_comb begin
-        pc_n     = pc;
-        x_n      = x_reg;
-        osr_n    = osr;
+        pc_n     = use_prep ? prep_pc : pc;
+        x_n      = use_prep ? prep_x : x_reg;
+        take_din = use_prep && prep_pull && din_valid;
+        osr_n    = take_din ? din : osr;
         pins_n   = pins_q;
         dirs_n   = dirs_q;
         hold_n   = '0;
-        take_din = 1'b0;
+        stall_pc_n = pc;
+        stall_x_n  = x_reg;
         stepped  = 1'b0;
         iw       = '0;
 
         if (hold != 5'd0) begin
             hold_n  = hold - 5'd1;
-            stepped = 1'b1;
+        end else if (use_prep && prep_pull && !din_valid) begin
+            // Keep earlier instant steps, but discard any after the pull.
+            pc_n = stall_pc;
+            x_n  = stall_x;
         end else begin
-            for (int step = 0; step < MAX_CHAIN; step++) begin
+            for (int step = 0; step < 2; step++) begin
                 if (!stepped) begin
                     iw = imem[pc_n];
                     unique case (iw[15:13])
@@ -92,14 +97,12 @@ module pio_sm #(
                             end
                         end
                         3'b001: begin
-                            if (iw[7:5] == 3'b000) begin
-                                pins_n  = iw[4:0];
-                                pc_n    = pc_n + 5'd1;
-                                hold_n  = iw[12:8];
-                                stepped = 1'b1;
-                            end else if (iw[7:5] == 3'b001) begin
-                                dirs_n  = iw[4:0];
-                                pc_n    = pc_n + 5'd1;
+                            if (iw[7:5] <= 3'b001) begin
+                                if (iw[5]) dirs_n = iw[4:0];
+                                else       pins_n = iw[4:0];
+                                // Leave scheduling instructions at pc until
+                                // the tick. Only pc/x and pull state preview.
+                                if (tick) pc_n = pc_n + 5'd1;
                                 hold_n  = iw[12:8];
                                 stepped = 1'b1;
                             end else if (iw[7:5] == 3'b010) begin
@@ -112,14 +115,18 @@ module pio_sm #(
                         3'b010: begin
                             pins_n[0] = osr_n[0];
                             osr_n     = {1'b0, osr_n[7:1]};
-                            pc_n      = pc_n + 5'd1;
+                            if (tick) pc_n = pc_n + 5'd1;
                             hold_n    = iw[12:8];
                             stepped   = 1'b1;
                         end
                         3'b011: begin
-                            if (!din_valid) begin
+                            if (take_din || (tick && !din_valid)) begin
                                 stepped = 1'b1;
                             end else begin
+                                // Speculate on availability, never the byte.
+                                // Save the state to commit if valid is low.
+                                stall_pc_n = pc_n;
+                                stall_x_n  = x_n;
                                 osr_n    = din;
                                 take_din = 1'b1;
                                 pc_n     = pc_n + 5'd1;
@@ -146,6 +153,12 @@ module pio_sm #(
             div_reg   <= CLK_DIV[15:0];
             nwritten  <= '0;
             din_ready <= 1'b0;
+            use_prep  <= 1'b0;
+            prep_pc   <= '0;
+            prep_x    <= '0;
+            prep_pull <= 1'b0;
+            stall_pc  <= '0;
+            stall_x   <= '0;
             for (int i = 0; i < 32; i++) begin
                 imem[i] <= 16'h0000;
             end
@@ -160,6 +173,8 @@ module pio_sm #(
             end
         end else begin
             din_ready <= 1'b0;
+            // Register the comparison so it is not in front of both reads.
+            use_prep <= run && !tick && (div_cnt == div_lim - 16'd2);
             if (!run && wr_stb && (nwritten < 7'd66)) begin
                 if (nwritten == 7'd0) begin
                     div_reg[7:0] <= wr_data;
@@ -173,7 +188,7 @@ module pio_sm #(
                 nwritten <= nwritten + 7'd1;
             end
             if (run) begin
-                if (div_cnt == div_lim - 16'd1) begin
+                if (tick) begin
                     div_cnt   <= '0;
                     pc        <= pc_n;
                     x_reg     <= x_n;
@@ -184,6 +199,13 @@ module pio_sm #(
                     din_ready <= take_din;
                 end else begin
                     div_cnt <= div_cnt + 16'd1;
+                    // Always restart from committed state, not the previous
+                    // preview. A pause clears div_cnt and forces a fresh one.
+                    prep_pc   <= pc_n;
+                    prep_x    <= x_n;
+                    prep_pull <= take_din;
+                    stall_pc  <= stall_pc_n;
+                    stall_x   <= stall_x_n;
                 end
             end else begin
                 div_cnt <= '0;

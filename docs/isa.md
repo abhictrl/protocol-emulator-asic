@@ -1,6 +1,6 @@
 # Pin engine instruction set
 
-One state machine that bit-bangs pins. The shape follows the RP2040 PIO: a program counter, a scratch register, an output shift register, and a clock divider. It is not a CPU. A second machine is a later addition. SPI and I2C are later programs on this encoding, not new opcodes.
+One state machine that bit-bangs pins. The shape follows the RP2040 PIO: a program counter, a scratch register, an output shift register, and a clock divider. It is not a CPU. Pin sampling, SPI and I2C are not implemented.
 
 The UART transmit program below has passed in [src/pio_sm.sv](../src/pio_sm.sv) under [tb/pio_sm_tb.sv](../tb/pio_sm_tb.sv), and the shell in [src/tt_um_abhictrl_protocol_emulator.sv](../src/tt_um_abhictrl_protocol_emulator.sv) loads that same program through the host port ([tb/tt_um_tb.sv](../tb/tt_um_tb.sv)). Both passed `make verify` on 2026-12-07. The assembler in [sw/pio_model.py](../sw/pio_model.py) matches the reset image and the directed frames.
 
@@ -15,15 +15,17 @@ The UART transmit program below has passed in [src/pio_sm.sv](../src/pio_sm.sv) 
 | `pindirs` | 5 | Output enables for `uio_oe[4:0]`. 1 means drive |
 | `clk_div` | 16 | System clocks per instruction tick. Must be at least 1 |
 
-Reset (`rst_n` low) clears `pc`, `x`, `osr`, and `pindirs`, sets `pins` to `00001` so a UART line idles high, and clears instruction memory. The host loads the program again after every reset. Until the load path exists, a bench may power up with the UART program below already in memory. That power-up image is not the chip's reset behavior once the host port is wired.
+Reset (`rst_n` low) clears `pc`, `x`, `osr`, `pindirs`, delays and the load counter, sets `pins` to `00001` so a UART line idles high, and restores the divider parameter (434). The shell clears instruction memory. The standalone UART bench instead sets `LOAD_UART_IMAGE` to preload the program below.
 
 ## Tick
 
 The machine counts system clocks. A tick happens every `clk_div` clocks. The UART program uses `clk_div = 434`, so one tick is one bit at 50 MHz: 115207.4 baud, 64 ppm above 115200.
 
-On a tick the machine runs at most four instructions: **instant** instructions first, then at most one **scheduling** instruction. Instant instructions are jumps and `set x`. They do not hold the pins. A scheduling instruction (`set pins`, `set pindirs`, `out`) holds the pin result for `1 + delay` ticks. `pull` is instant when a byte is waiting, and it stalls on its own address when no byte is waiting. A stall holds the current pins and does not advance `pc`.
+At divider ≥ 2 the machine runs at most four instructions per tick: **instant** instructions first, then at most one **scheduling** instruction. Instant instructions are jumps and `set x`. They do not hold the pins. A scheduling instruction (`set pins`, `set pindirs`, `out`) holds the pin result for `1 + delay` ticks. `pull` is instant when a byte is waiting, and it stalls on its own address when no byte is waiting. A stall holds the current pins and does not advance `pc`.
 
-Four is the whole chain, and it is one cycle of logic. A longer chain stops after four instructions and resumes on the next tick. The UART program's longest chain is three: `jmp`, `pull`, then `set pins`.
+The core reads at most **two instructions per system clock**. Before a tick it previews up to two instant steps from committed state. The tick finishes up to two steps and commits the result. No preview changes visible state. `pull` samples valid and data only on the tick edge. If valid is low, steps before that `pull` still count; the machine discards any speculative steps after it. At most one byte is accepted per tick (`din_ready` pulses on the core); a second `pull` waits at its own address.
+
+**Compatibility:** divider 1 has no preview clock, so its budget is now two instructions per tick instead of four. A programmed zero defensively behaves like 1. Longer chains resume on the next tick. Use divider ≥ 2 for the UART program's three-step `jmp`, `pull`, `set pins` chain. Pausing `run` discards the preview and restarts the divider, not the program.
 
 `delay` is 5 bits. Scheduling instructions ignore it when it is 0, so the hold is exactly one tick. Instant instructions ignore `delay`.
 
@@ -84,7 +86,7 @@ Addresses 7..31 are `16'h0000` (`jmp 0`) in the hand-written image. They are not
 
 ## Host load
 
-`rst_n` low clears the 32 instruction words, the divider, and the registers above. The machine stays halted until the host loads it and raises `run`.
+`rst_n` low clears the shell's 32 instruction words. Hold `run` low until all bytes are loaded; there is no hardware interlock on partial images.
 
 On the Tiny Tapeout shell, `run` is `uio_in[1]`. While `run` is low, `ui_in[7:0]` is a write byte and a one-clock pulse on `uio_in[0]` accepts it. The stream is little-endian:
 
@@ -93,4 +95,4 @@ On the Tiny Tapeout shell, `run` is `uio_in[1]`. While `run` is low, `ui_in[7:0]
 
 That is 66 bytes. Further strobes are ignored until the next reset. Writes are ignored while `run` is high.
 
-While `run` is high, `ui_in[7:0]` is the byte `pull` loads, and `uio_in[0]` is `pull`'s valid flag instead of a write strobe. `uo_out[4:0]` follows `pins`. `uio_oe[4:0]` follows `pindirs`.
+While `run` is high, `ui_in[7:0]` is the byte `pull` loads, and `uio_in[0]` is `pull`'s valid flag instead of a write strobe. `uo_out[4:0]` follows `pins`. `uio_oe[4:0]` follows `pindirs`. Keep `pindirs[1:0]` zero: those pins carry the host controls. The shell does not expose `din_ready`.

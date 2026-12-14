@@ -37,7 +37,7 @@ ifeq ($(DUMP_VCD),1)
 VERILATOR_COMMON += -DDUMP_VCD --trace
 endif
 
-.PHONY: lint sim sim-uart sim-tt sim-pio model verify docs clean
+.PHONY: lint sim sim-uart sim-tt sim-pio sim-trace model verify docs clean
 
 lint:
 	$(VERILATOR) --lint-only -Wall $(UART_SRC)
@@ -59,7 +59,13 @@ sim-pio:
 	$(VERILATOR) $(VERILATOR_COMMON) --Mdir obj_dir/pio_sm_tb --top-module pio_sm_tb $(PIO_SRC) $(PIO_TB)
 	./obj_dir/pio_sm_tb/Vpio_sm_tb
 
-sim: sim-uart sim-tt sim-pio
+sim-trace:
+	mkdir -p obj_dir/pio_trace_tb
+	python3 -B tb/pio_trace.py > obj_dir/pio_trace.txt
+	$(VERILATOR) $(VERILATOR_COMMON) --Mdir obj_dir/pio_trace_tb --top-module pio_trace_tb $(PIO_SRC) tb/pio_trace_tb.sv
+	./obj_dir/pio_trace_tb/Vpio_trace_tb
+
+sim: sim-uart sim-tt sim-pio sim-trace
 
 model:
 	python3 sw/pio_model.py

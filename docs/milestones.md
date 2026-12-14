@@ -33,6 +33,7 @@ The shell loads and runs the UART transmit program. SPI and I2C programs are not
 | `pio_sm` UART program, divider 434 | simulated | [src/pio_sm.sv](../src/pio_sm.sv), `make verify` 2026-12-07: [tb/pio_sm_tb.sv](../tb/pio_sm_tb.sv) 11 frames, 0 errors |
 | Assembler and tick model | simulated | [sw/uart_tx.asm](../sw/uart_tx.asm), [sw/pio_model.py](../sw/pio_model.py) |
 | Host load and shell swap | simulated | [src/tt_um_abhictrl_protocol_emulator.sv](../src/tt_um_abhictrl_protocol_emulator.sv), [tb/tt_um_tb.sv](../tb/tt_um_tb.sv): load, frame `0xA5`, reset clears the program, reload, frame `0x55` |
+| Split instruction path (plan step 1) | simulated; physical result open | `make verify`, 2026-12-14: UART regressions passed; 3565 model/RTL clocks and three detected scratch faults. Two reads per clock, four steps per tick at divider ≥ 2, two at divider 1. [Evidence](verification.md) |
 
 ## Execution plan to 18 January 2027
 
@@ -55,7 +56,7 @@ Work in this order. Each change gets a focused test, `make verify`, a scratch mu
 
 ## Milestone 3 — Assertions, differential random tests, and gate-level verification
 
-Not started as a methodology milestone. The bring-up shell's gate-level test passed on `3177731`. There are still no SystemVerilog assertions, formal checks, or instruction-stream differential tests.
+Directed instruction-stream differential testing started with `make sim-trace`. Random programs, SystemVerilog assertions, formal checks and final engine gate-level results remain open. The bring-up shell's gate-level test passed on `3177731`.
 
 ## Milestone 4 — Final Tiny Tapeout 8x4 precheck & sign-off
 

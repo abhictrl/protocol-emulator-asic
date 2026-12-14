@@ -23,16 +23,16 @@ The November 9, 2026 shuttle update made 8x4 final and put the demo-board clock 
 - Tiny Tapeout shell (`tt_um_abhictrl_protocol_emulator`): host load on `ui_in` and `uio_in[1:0]`, UART program at divider 434, 115207.4 baud (64 ppm)
 - Standalone M1 transmitter (`uart_tx`): 100 MHz bench, 115200 baud, divider 868, 8680 clocks/frame (86.8 µs)
 - Pin engine with its reset image (`pio_sm`): same UART program, checked at divider 434
-- Last local run: `make verify`, 2026-12-07: `uart_tx_tb` 34 frames, `tt_um_tb` host load of `0xA5` and `0x55`, `pio_sm_tb` 11 frames, `make model` matched
+- Last local run: `make verify`, 2026-12-14: 34 fixed UART frames, two shell loads, 11 pin-engine frames, 3565 differential clocks and matching UART model. The split instruction path is simulated; timing closure is not yet verified.
 
-Design notes: [docs/README.md](docs/README.md). Milestone evidence: [docs/milestones.md](docs/milestones.md). Competition constraints: [docs/competition.md](docs/competition.md).
+Design notes: [docs/README.md](docs/README.md). [Execution plan and milestone evidence](docs/milestones.md). Competition constraints: [docs/competition.md](docs/competition.md).
 
 ## Quick start
 
 ```sh
-make lint      # Verilator -Wall on uart_tx and tt_um_abhictrl_protocol_emulator
-make sim       # build and run both self-checking testbenches
-make verify    # lint, then sim
+make lint      # Verilator -Wall on uart_tx, pio_sm and the shell
+make sim       # four self-checking benches including model/RTL traces
+make verify    # lint, simulation and assembler/model checks
 make docs      # render WaveDrom JSON in docs/wavedrom/ to docs/img/
 ```
 
@@ -53,5 +53,5 @@ flowchart LR
 - **Milestone 1 + Tiny Tapeout 8x4 bring-up:** Fixed-function 8-N-1 UART transmitter ([src/uart_tx.sv](src/uart_tx.sv)) + 50 MHz Tiny Tapeout shell ([src/tt_um_abhictrl_protocol_emulator.sv](src/tt_um_abhictrl_protocol_emulator.sv)). Verilator benches pass. The 8x4 CMOS5L GDS, precheck, gate-level test, and layout preview passed on `3177731`. Spec: [docs/uart_tx.md](docs/uart_tx.md).
 - **Milestone 2: Reloadable I/O engine.** One 16-bit pin state machine inside `tt_um_abhictrl_protocol_emulator`. The host loads the divider and the program after `rst_n`. The UART transmit program is verified. Assembler and tick model: [sw/pio_model.py](sw/pio_model.py). Spec: [docs/isa.md](docs/isa.md).
 - **Protocols before submission.** Example programs for UART (TX/RX), SPI modes 0–3, and I2C at 100 kHz and 400 kHz, plus a flexibility demo protocol (e.g., JTAG/SWD or PS/2). Low-speed USB and 10 Mbit Ethernet are stretch goals only after a green 8x4 precheck + GLS.
-- **Milestone 3: Stronger verification.** SystemVerilog assertions, constrained-random differential tests against the reference model, formal checks where proved, and gate-level simulation (`gl_test`). Not started.
+- **Milestone 3: Stronger verification.** Directed model/RTL checks run under `make sim-trace`. Remaining: assertions, constrained-random differential tests, formal checks where proved, and gate-level simulation (`gl_test`) for the finished engine.
 - **Milestone 4: Final Tiny Tapeout 8x4 precheck & submission.** Clean CMOS5L 8x4 GDS, precheck, GLS, write-up, and public repo before **18 January 2027**. Local hardening + custom GDS action if GitHub Actions hits the 6-hour limit. An IHP SRAM macro stays unused unless standard-cell memory does not fit comfortably in 8x4. Not started.

@@ -1,8 +1,8 @@
 # Verification
 
-Self-checking simulation of [src/uart_tx.sv](../src/uart_tx.sv) by [tb/uart_tx_tb.sv](../tb/uart_tx_tb.sv) and of the Tiny Tapeout 8x4 bring-up shell [src/tt_um_abhictrl_protocol_emulator.sv](../src/tt_um_abhictrl_protocol_emulator.sv) by [tb/tt_um_tb.sv](../tb/tt_um_tb.sv). No UVM, no classes, no simulator-specific constructs. Both benches are standard SystemVerilog written to run under Verilator and Xilinx XSIM. The recorded results below are Verilator.
+`make verify` runs Verilator lint, four self-checking SystemVerilog benches and the Python assembler/model checks.
 
-A Tiny Tapeout cocotb testbench ([test/test.py](../test/test.py), [test/tb.v](../test/tb.v)) is also staged for GitHub Actions RTL (`test.yaml`) and post-PnR gate-level simulation (`gds.yaml` / `gl_test`). It is **not yet verified** until GitHub Actions runs it.
+Tiny Tapeout cocotb ([test/test.py](../test/test.py), [test/tb.v](../test/tb.v)) loads the assembled UART image and checks `0xA5` at the pins. It runs in GitHub Actions RTL (`test.yaml`) and post-PnR gate-level simulation (`gds.yaml` / `gl_test`). See [milestones.md](milestones.md) for revision-specific results.
 
 This is directed and lightly random simulation. It is not formal verification. Assertions and formal checks are Milestone 3.
 
@@ -13,13 +13,17 @@ Stimulus changes on `negedge clk`. The DUT samples on `posedge clk`. Outputs are
 The golden frame is `{stop, data[7:0], start}` = `{1, data, 0}`, sent from index 0:
 
 - `tb/uart_tx_tb.sv` (100 MHz, `CLKS_PER_BIT = 868`): checks every one of the 8680 clocks that `tx` equals the expected bit and `tx_busy` is 1, then checks `tx == 1` and `tx_busy == 0` on the following clock.
-- `tb/tt_um_tb.sv` (50 MHz, `CLKS_PER_BIT = 434`): checks the Tiny Tapeout pin shell (`ui_in`, `uo_out`, `uio_in`, `uio_out`, `uio_oe`, `ena`, `clk`, `rst_n`), including the 1-cycle pipeline latency of the registered `tx`/`tx_busy` outputs, every one of the 4340 frame clocks, and that unused outputs (`uo_out[7:2]`, `uio_out`, `uio_oe`) stay 0 at all times.
+- `tb/tt_um_tb.sv` (50 MHz, divider 434): drives the shell's 66-byte host load, checks `0xA5` over all 4340 frame clocks including unused outputs, resets, checks idle before reload, then reloads and checks `0x55`.
+- `tb/pio_sm_tb.sv` (50 MHz, divider 434): standalone UART image; seven directed bytes, three back-to-back frames and a fresh frame after asynchronous mid-frame reset.
+- `tb/pio_trace.py` and `tb/pio_trace_tb.sv`: compare `pc`, `x`, OSR, hold, pins, directions and byte acceptance after every clock with the tick model. Exercise dividers 0 (fallback), 1, 2 and 5; pause/restart, tick-only valid, speculative rollback, consecutive pulls, instruction budget, delayed holds, excess load strobe and word 31 wrap. This bench observes internal RTL state, not a gate netlist.
+
+## Standalone M1 UART checker
 
 ```mermaid
 flowchart TD
     tests[six test groups] --> send[send_and_check]
     send --> pulse[one-cycle tx_start pulse]
-    pulse --> dut[uart_tx / tt_um shell]
+    pulse --> dut[uart_tx]
     golden[golden 8-N-1 frame] --> sample[sample tx and tx_busy every clock]
     dut --> sample
     sample --> errors[error counter]
@@ -28,18 +32,18 @@ flowchart TD
 
 A watchdog `$fatal`s if the run exceeds 20 ms, so a stuck FSM cannot spin forever. The first 40 mismatches print time, expected, and actual. Further prints are suppressed. The run stops after 200 errors.
 
-## Tests
+### M1 test groups
 
 | # | Group | What a failure means |
 | --- | --- | --- |
-| 1 | Reset, then idle hold (2000 clocks in `uart_tx_tb`, 1000 clocks in `tt_um_tb`) | Line not high, `tx_busy` stuck, unused pins non-zero, or a spontaneous frame |
+| 1 | Reset, then idle hold (2000 clocks) | Line not high, `tx_busy` stuck, or a spontaneous frame |
 | 2 | `00 FF 55 AA 01 80 A5` | Wrong level, wrong bit order, or wrong bit width. `01` vs `80` separates LSB-first from MSB-first |
-| 3 | Back-to-back frames (5 in `uart_tx_tb`, 3 in `tt_um_tb`) with no extra bench wait | Counter, `bit_idx`, `shift_reg`, or output register not restarting cleanly |
-| 4 | `tx_start` and scrambled data (plus `uio_in[7:1]` in `tt_um_tb`) while busy, in START, mid-DATA, and STOP | A second frame, or the captured byte overwritten |
+| 3 | Five back-to-back frames with no extra bench wait | Counter, `bit_idx`, `shift_reg`, or output register not restarting cleanly |
+| 4 | `tx_start` and scrambled data while busy, in START, mid-DATA, and STOP | A second frame, or the captured byte overwritten |
 | 5 | `rst_n` low mid-frame, off the clock edge, then a fresh byte | Reset not asynchronous, or state/output registers not cleared |
-| 6 | Constrained-random bytes (20 in `uart_tx_tb`, 10 in `tt_um_tb`), gaps of 0 to 50 clocks | Same checker on data the directed tests did not pick |
+| 6 | 20 constrained-random bytes, gaps of 0 to 50 clocks | Same checker on data the directed tests did not pick |
 
-`tx_start` held high across frames is not a test. The RTL treats it as level-sensitive in IDLE; both benches document that and always use a one-cycle pulse.
+`tx_start` held high across frames is not a test. The M1 RTL treats it as level-sensitive in IDLE; the bench uses a one-cycle pulse.
 
 ## How to run
 
@@ -47,8 +51,9 @@ Verilator:
 
 ```sh
 make lint
-make sim       # runs both sim-uart and sim-tt
-make verify    # lint, then sim
+make sim       # sim-uart, sim-tt, sim-pio and sim-trace
+make sim-trace # regenerate the trace, then compare RTL every clock
+make verify    # lint, sim and model
 make sim DUMP_VCD=1
 ```
 
@@ -65,21 +70,25 @@ Add `-d DUMP_VCD` to `xvlog` for a waveform. `obj_dir/` and `*.vcd` are gitignor
 Tiny Tapeout cocotb (runs in GitHub Actions `test.yaml` and `gds.yaml` `gl_test`, requires Icarus Verilog + `test/requirements.txt`):
 
 ```sh
-cd test && make          # RTL simulation (not yet run locally)
-cd test && GATES=yes make  # Gate-level simulation (requires PDK + gate_level_netlist.v)
+(cd test && make)           # RTL simulation
+(cd test && GATES=yes make) # Gate-level simulation (requires PDK + gate_level_netlist.v)
 ```
 
 ## Mutation check
 
 On 2026-09-30 a scratch copy of `src/uart_tx.sv` (not the file in `src/`) changed `shift_reg >> 1` to `shift_reg << 1`. The bench failed: first mismatch was frame `0xFF` bit 2, `tx` was 0 and the golden value was 1, then `$fatal` after too many errors (exit code 1). The repo RTL was not modified. This only shows the bench can see a bit-order bug. It is not a coverage metric.
 
+On 2026-12-14 the differential bench rejected three separate scratch copies of `pio_sm.sv`: keeping speculative `x` on a stalled pull, moving the divider comparison one clock late, and dropping the high byte of instruction 31. All failed with a trace mismatch.
+
 ## Last verified
 
 | | |
 | --- | --- |
-| Date | 2026-11-30 |
+| Date | 2026-12-14 |
 | Command | `make verify` |
-| Lint | Verilator 5.052, `-Wall`, clean (`uart_tx` and `tt_um_abhictrl_protocol_emulator`) |
+| Lint | Verilator 5.052, `-Wall`, clean (`uart_tx`, `pio_sm` and shell) |
 | `uart_tx_tb` (100 MHz, `CLKS_PER_BIT=868`) | `TEST PASSED`, 34 frames, 0 errors, 8680 clocks/frame, `$finish` at 3 ms |
-| `tt_um_tb` (50 MHz, `CLKS_PER_BIT=434`) | `TEST PASSED`, 22 frames, 0 errors, 4340 clocks/frame, `$finish` at 2 ms |
-| Cocotb / GDS / Precheck / GLS | **not yet verified** (workflows staged for GitHub Actions) |
+| `tt_um_tb`, `pio_sm_tb` (50 MHz, divider 434) | `TEST PASSED`, two shell loads and 11 standalone engine frames |
+| `pio_trace_tb` | `TEST PASSED`, 3565 model/RTL clocks |
+| Python model | seven directed bytes and three consecutive frames; reset image matched |
+| GDS / Precheck / GLS | **not yet verified** for the split engine |

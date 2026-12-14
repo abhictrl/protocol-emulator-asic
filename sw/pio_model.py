@@ -16,8 +16,6 @@ ASM_PATH = ROOT / "sw" / "uart_tx.asm"
 RTL_PATH = ROOT / "src" / "pio_sm.sv"
 
 DIRECTED = (0x00, 0xFF, 0x55, 0xAA, 0x01, 0x80, 0xA5)
-# Same bound as MAX_CHAIN in src/pio_sm.sv. One tick is one cycle of logic.
-CHAIN = 4
 
 
 def encode(op: int, delay: int, a: int, b: int) -> int:
@@ -76,12 +74,14 @@ def assemble_line(line: str, labels: dict[str, int], raw: str) -> int:
 
 
 class Machine:
-    def __init__(self, program: list[int]) -> None:
+    def __init__(self, program: list[int], divider: int = 434) -> None:
         self.mem = list(program)
+        self.chain = 4 if divider >= 2 else 2
         self.pc = 0
         self.x = 0
         self.osr = 0
         self.pins = 0b00001
+        self.pindirs = 0
         self.hold = 0
 
     def tick(self, data: int | None) -> bool:
@@ -93,7 +93,7 @@ class Machine:
             self.hold -= 1
             return False
         took = False
-        for _ in range(CHAIN):
+        for _ in range(self.chain):
             word = self.mem[self.pc]
             op = (word >> 13) & 7
             delay = (word >> 8) & 31
@@ -115,7 +115,7 @@ class Machine:
                 self.pc = (self.pc + 1) & 31
             elif op == 0b011:
                 if data is None:
-                    return False
+                    return took
                 self.osr = data & 0xFF
                 took = True
                 data = None
@@ -126,6 +126,7 @@ class Machine:
                 self.hold = delay
                 return took
             elif op == 0b001 and opa == 0b001:
+                self.pindirs = opb
                 self.pc = (self.pc + 1) & 31
                 self.hold = delay
                 return took
