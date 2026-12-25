@@ -14,5 +14,11 @@ test/sim_build/
 test/results.xml
 test/gate_level_netlist.v
 test/__pycache__/
+test/host_smoke/sim_build/
+test/host_smoke/results.xml
+test/host_smoke/__pycache__/
+test/host_interface/sim_build/
+test/host_interface/results.xml
+test/host_interface/__pycache__/
 .DS_Store
 .cursor/
