@@ -27,6 +27,10 @@ TT_SRC    := src/pio_sm.sv src/tt_um_abhictrl_protocol_emulator.sv
 TT_TB     := tb/tt_um_tb.sv
 PIO_SRC   := src/pio_sm.sv
 PIO_TB    := tb/pio_sm_tb.sv
+HOST_CDC_SRC := src/host_cdc.sv
+HOST_CDC_TB  := tb/host_cdc_tb.sv
+HOST_LOAD_SRC := src/host_cdc.sv src/host_load_ctrl.sv src/pio_sm.sv
+HOST_LOAD_TB  := tb/host_load_ctrl_tb.sv
 
 WD_JSON   := $(wildcard docs/wavedrom/*.json)
 WD_SVG    := $(patsubst docs/wavedrom/%.json,docs/img/%.svg,$(WD_JSON))
@@ -37,12 +41,18 @@ ifeq ($(DUMP_VCD),1)
 VERILATOR_COMMON += -DDUMP_VCD --trace
 endif
 
-.PHONY: lint sim sim-uart sim-tt sim-pio sim-trace model verify docs clean
+.PHONY: lint lint-host-cdc lint-host-load sim sim-uart sim-tt sim-pio sim-trace sim-host-cdc sim-host-load model verify docs clean
 
 lint:
 	$(VERILATOR) --lint-only -Wall $(UART_SRC)
 	$(VERILATOR) --lint-only -Wall --top-module tt_um_abhictrl_protocol_emulator $(TT_SRC)
 	$(VERILATOR) --lint-only -Wall --top-module pio_sm $(PIO_SRC)
+
+lint-host-cdc:
+	$(VERILATOR) --lint-only -Wall --top-module host_cdc $(HOST_CDC_SRC)
+
+lint-host-load:
+	$(VERILATOR) --lint-only -Wall --top-module host_load_ctrl src/host_load_ctrl.sv
 
 sim-uart:
 	mkdir -p obj_dir/uart_tx_tb
@@ -64,6 +74,16 @@ sim-trace:
 	python3 -B tb/pio_trace.py > obj_dir/pio_trace.txt
 	$(VERILATOR) $(VERILATOR_COMMON) --Mdir obj_dir/pio_trace_tb --top-module pio_trace_tb $(PIO_SRC) tb/pio_trace_tb.sv
 	./obj_dir/pio_trace_tb/Vpio_trace_tb
+
+sim-host-cdc:
+	mkdir -p obj_dir/host_cdc_tb
+	$(VERILATOR) $(VERILATOR_COMMON) --Mdir obj_dir/host_cdc_tb --top-module host_cdc_tb $(HOST_CDC_SRC) $(HOST_CDC_TB)
+	./obj_dir/host_cdc_tb/Vhost_cdc_tb
+
+sim-host-load:
+	mkdir -p obj_dir/host_load_ctrl_tb
+	$(VERILATOR) $(VERILATOR_COMMON) --Mdir obj_dir/host_load_ctrl_tb --top-module host_load_ctrl_tb $(HOST_LOAD_SRC) $(HOST_LOAD_TB)
+	./obj_dir/host_load_ctrl_tb/Vhost_load_ctrl_tb
 
 sim: sim-uart sim-tt sim-pio sim-trace
 
