@@ -37,6 +37,23 @@ The shell loads and runs the UART transmit program. SPI and I2C programs are not
 | Assembler and host images (plan step 2) | verified locally for current ISA | `make verify`, 2026-12-14: six unit tests including rejected operands and exact load bytes. Cocotb/Verilator passed both shell tests, including delays, excess strobe and wrap. [CLI](isa.md#assembling-a-host-image) |
 | Pin input and host contract (plan step 3) | simulated; physical result open | `make verify`, 2026-12-24: wait/in/push, synchronized pin sampling, host readback, and host pins left undriven. 4465 model/RTL clocks, seven unit tests, three cocotb tests. [ISA](isa.md) |
 
+## Host-interface redesign
+
+The current shell still uses a write strobe, a `run` pin, and five protocol pins. The selected replacement is specified in [HOST_INTERFACE_SPEC.md](HOST_INTERFACE_SPEC.md). Standalone blocks below are simulated and are not integrated.
+
+| Step | Status | Evidence |
+| --- | --- | --- |
+| H3A — Load controller | simulated, standalone | [src/host_load_ctrl.sv](../src/host_load_ctrl.sv), [tb/host_load_ctrl_tb.sv](../tb/host_load_ctrl_tb.sv) |
+| H3A.1 — Targeted verification corrections | simulated | `make sim-host-load`, 2026-12-25: 1714 checks, 0 errors; post-run strobe and premature-ack mutations detected |
+| H3B — Shell loading integration | not started | — |
+| H4 — TX buffering | not started | — |
+| H5 — RX handshake | not started | — |
+| H6 — Complete interface and pin migration | not started | — |
+| H7 — Extended verification | not started | — |
+| H8 — Physical implementation and sign-off | not started | Current working tree has no new GDS result |
+
+Host reset and CDC (`host_cdc`) is simulated standalone: `make sim-host-cdc`, 2026-12-25, 158 checks, 0 errors.
+
 ## Execution plan to 18 January 2027
 
 Baseline, 2026-12-14: `2c30d96` passed local `make verify` (34 fixed UART frames, two shell loads, 11 pin-engine frames and the assembler/model). GitHub [RTL test](https://github.com/abhictrl/protocol-emulator-asic/actions/runs/47771777679) passed. The [8x4 build](https://github.com/abhictrl/protocol-emulator-asic/actions/runs/47771777729) **failed** after routing: `GDS_logs`, `55-openroad-stapostpnr/summary.rpt`, `nom_slow_1p08V_125C` reports −8.3675 ns setup slack, 36 register-to-register setup violations and 17 slew violations. `max.rpt` starts the worst path at `u_pio.pc[2]`. Precheck, GLS and viewer were skipped. The earlier fixed transmitter layout is not evidence for this engine.

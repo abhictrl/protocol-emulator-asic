@@ -2,13 +2,22 @@
 
 `make verify` runs Verilator lint, four self-checking SystemVerilog benches and the Python assembler/model checks.
 
+Standalone host-interface benches are separate:
+
+```sh
+make lint-host-cdc && make sim-host-cdc
+make lint-host-load && make sim-host-load
+```
+
+Those targets do not change the default `make verify` regression. Check counts are simulation results from directed tests and, in the load integration bench, randomized request timing. They are not functional coverage, formal proof, or exhaustive verification.
+
 Tiny Tapeout cocotb ([test/test.py](../test/test.py), [test/tb.v](../test/tb.v)) loads the assembled UART image and checks `0xA5` at the pins. A second program checks holds, output enables, word 31 wrap and an excess load byte using only the shell pins. A third program samples protocol pin 1, pushes `0xFF`, and requires `rx_read` before the pin view returns. These tests are shared by GitHub Actions RTL (`test.yaml`) and post-PnR gate-level simulation (`gds.yaml` / `gl_test`). See [milestones.md](milestones.md) for revision-specific results.
 
 This is directed and lightly random simulation. It is not formal verification. Assertions and formal checks are Milestone 3.
 
 ## What the benches check
 
-Stimulus changes on `negedge clk`. The DUT samples on `posedge clk`. Outputs are read on `negedge clk`, so the bench never races the DUT.
+The UART, shell, engine, and differential benches change synchronous stimulus on `negedge clk`. The DUT samples on `posedge clk`. Those benches read outputs on `negedge clk` to keep stimulus and checks away from the sampling edge. Asynchronous host stimulus in the standalone CDC and load benches deliberately uses non-clock-aligned offsets.
 
 The golden frame is `{stop, data[7:0], start}` = `{1, data, 0}`, sent from index 0:
 
@@ -85,16 +94,27 @@ The same day, forcing all assembled delays to zero in memory failed three indepe
 
 On 2026-12-24 the differential bench rejected scratch copies that shifted `isr` toward bit 0 and that inverted `wait` polarity. The shell bench rejected a scratch copy that drove `uio_oe` from the old `pindirs[4:0]` mapping, which would enable a host pin.
 
+## Standalone host-interface benches
+
+`tb/host_cdc_tb.sv` checks reset release, synchronizer latency, startup qualification, held controls, and repeated reset. `tb/host_load_ctrl_tb.sv` instantiates `host_cdc`, `host_load_ctrl`, and `pio_sm` with `LOAD_UART_IMAGE=0`. Directed tests cover reset, handshake protocol, and execution entry. The same bench also applies randomized request hold times and non-clock-aligned request offsets. A continuous monitor samples on `negedge clk` and counts write strobes, storage operations, and completed handshakes independently of the stimulus tasks.
+
+On 2026-12-25 the load bench rejected two scratch mutations of `host_load_ctrl.sv`: an illegal post-run write strobe, and premature withdrawal of the final acknowledge while the synchronized request remained high. Both failed protocol checks rather than a timeout. The repository RTL was not modified.
+
+Helper tests in `test/test_host_helpers.py` and `test/host_interface/test_directed_helpers.py` cover the future pin-level driver, monitor, and scoreboard. `test/host_smoke/` is an isolated cocotb fixture for those helpers. The future directed suite in `test/host_interface/` still targets the unimplemented shell contract and is expected to fail against the current shell.
+
 ## Last verified
 
 | | |
 | --- | --- |
-| Date | 2026-12-24 |
-| Command | `make verify` |
-| Lint | Verilator 5.052, `-Wall`, clean (`uart_tx`, `pio_sm` and shell) |
+| Date | 2026-12-25 |
+| Command | `make verify`; `make sim-host-cdc`; `make sim-host-load` |
+| Lint | Verilator 5.052, `-Wall`, clean (`uart_tx`, `pio_sm`, shell, `host_cdc`, `host_load_ctrl`) |
 | `uart_tx_tb` (100 MHz, `CLKS_PER_BIT=868`) | `TEST PASSED`, 34 frames, 0 errors, 8680 clocks/frame, `$finish` at 3 ms |
 | `tt_um_tb`, `pio_sm_tb` (50 MHz, divider 434) | `TEST PASSED`, two shell loads, one receive readback and 11 standalone engine frames |
 | `pio_trace_tb` | `TEST PASSED`, 4465 model/RTL clocks |
 | Python model | seven directed bytes and three consecutive frames; reset image matched; seven unit tests passed |
 | Local cocotb RTL | Verilator 5.052, Python 3.13, cocotb 2.0.1: UART, delay/wrap and pin-input/readback tests passed; results XML checked |
-| GDS / Precheck / GLS | **not yet verified** for this pin-input revision. `754b74d` passed those jobs on 2026-12-17 |
+| `host_cdc_tb` | `TEST PASSED`, 158 checks, 0 errors |
+| `host_load_ctrl_tb` | `TEST PASSED`, 1714 checks, 0 errors; 66 strobes, 66 storage operations, 66 completed handshakes |
+| Host helper / directed helper / smoke | 35, 6, and 1 passing tests |
+| GDS / Precheck / GLS | **not yet verified** for `27c06e0` or the current working tree. `754b74d` passed those jobs on 2026-12-17 |
