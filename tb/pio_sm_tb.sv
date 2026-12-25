@@ -19,6 +19,10 @@ module pio_sm_tb;
     logic       din_ready;
     logic [4:0] pins;
     logic [4:0] pindirs;
+    logic [7:0] isr;
+    logic [7:0] rx_data;
+    logic       rx_valid;
+    logic       load_complete;
 
     int unsigned errors;
     int unsigned frames_checked;
@@ -34,10 +38,18 @@ module pio_sm_tb;
         .wr_data  (8'h00),
         .din      (din),
         .din_valid(din_valid),
+        .pin_in   (5'b0),
+        .rx_read  (1'b0),
         .din_ready(din_ready),
         .pins     (pins),
-        .pindirs  (pindirs)
+        .pindirs  (pindirs),
+        .isr      (isr),
+        .rx_data  (rx_data),
+        .rx_valid (rx_valid),
+        .load_complete(load_complete)
     );
+
+    wire _unused_load_complete = load_complete;
 
     // 50 MHz. Nonblocking so Verilator 5.032 -Wall does not fail on BLKSEQ.
     initial clk = 1'b0;
@@ -81,7 +93,8 @@ module pio_sm_tb;
                 $sformat(tag, "frame 0x%02h bit %0d clk %0d", data, bit_i, c);
                 check_bit(pins[0], exp_bit, {tag, " tx"});
                 check_bit(pins[4:1] == 4'b0, 1'b1, {tag, " pins[4:1]"});
-                check_bit(pindirs == 5'b0, 1'b1, {tag, " pindirs"});
+                check_bit(pindirs == 5'b1, 1'b1, {tag, " pindirs"});
+                check_bit(rx_valid, 1'b0, {tag, " rx_valid"});
             end
         end
         frames_checked++;
@@ -109,7 +122,7 @@ module pio_sm_tb;
         for (int i = 0; i < n; i++) begin
             @(negedge clk);
             check_bit(pins[0], 1'b1, "idle tx");
-            check_bit(pindirs == 5'b0, 1'b1, "idle pindirs");
+            check_bit(rx_valid, 1'b0, "idle rx_valid");
         end
     endtask
 
@@ -130,6 +143,9 @@ module pio_sm_tb;
         repeat (2) @(negedge clk);
         check_bit(pins[0], 1'b1, "reset tx");
         check_bit(pindirs == 5'b0, 1'b1, "reset pindirs");
+        check_bit(rx_valid, 1'b0, "reset rx_valid");
+        check_bit(isr == 8'h00, 1'b1, "reset isr");
+        check_bit(rx_data == 8'h00, 1'b1, "reset rx_data");
 
         $display("[1] directed bytes");
         wait_start(8'h00);
@@ -181,6 +197,7 @@ module pio_sm_tb;
         #1;
         check_bit(pins[0], 1'b1, "async reset tx");
         check_bit(pindirs == 5'b0, 1'b1, "async reset dirs");
+        check_bit(rx_valid, 1'b0, "async reset rx_valid");
         @(negedge clk);
         rst_n     = 1'b1;
         din_valid = 1'b0;

@@ -33,8 +33,9 @@ The shell loads and runs the UART transmit program. SPI and I2C programs are not
 | `pio_sm` UART program, divider 434 | simulated | [src/pio_sm.sv](../src/pio_sm.sv), `make verify` 2026-12-07: [tb/pio_sm_tb.sv](../tb/pio_sm_tb.sv) 11 frames, 0 errors |
 | Assembler and tick model | simulated | [sw/uart_tx.asm](../sw/uart_tx.asm), [sw/pio_model.py](../sw/pio_model.py) |
 | Host load and shell swap | simulated | [src/tt_um_abhictrl_protocol_emulator.sv](../src/tt_um_abhictrl_protocol_emulator.sv), [tb/tt_um_tb.sv](../tb/tt_um_tb.sv): load, frame `0xA5`, reset clears the program, reload, frame `0x55` |
-| Split instruction path (plan step 1) | simulated; physical result open | `make verify`, 2026-12-14: UART regressions passed; 3565 model/RTL clocks and three detected scratch faults. Two reads per clock, four steps per tick at divider ≥ 2, two at divider 1. [Evidence](verification.md) |
+| Split instruction path (plan step 1) | simulated; `754b74d` closed the later physical gate | `make verify`, 2026-12-14: UART regressions passed; 3565 model/RTL clocks and three detected scratch faults. Two reads per clock, four steps per tick at divider ≥ 2, two at divider 1. [Evidence](verification.md) |
 | Assembler and host images (plan step 2) | verified locally for current ISA | `make verify`, 2026-12-14: six unit tests including rejected operands and exact load bytes. Cocotb/Verilator passed both shell tests, including delays, excess strobe and wrap. [CLI](isa.md#assembling-a-host-image) |
+| Pin input and host contract (plan step 3) | simulated; physical result open | `make verify`, 2026-12-24: wait/in/push, synchronized pin sampling, host readback, and host pins left undriven. 4465 model/RTL clocks, seven unit tests, three cocotb tests. [ISA](isa.md) |
 
 ## Execution plan to 18 January 2027
 
@@ -42,13 +43,15 @@ Baseline, 2026-12-14: `2c30d96` passed local `make verify` (34 fixed UART frames
 
 `25fc088` passed [verify](https://github.com/abhictrl/protocol-emulator-asic/actions/runs/49324065351) and [both cocotb RTL tests](https://github.com/abhictrl/protocol-emulator-asic/actions/runs/49324065108). The [8x4 build](https://github.com/abhictrl/protocol-emulator-asic/actions/runs/49324065155) recovered setup (+2.1318 ns worst slack) with no slew or capacitance violations, but failed one fast-corner hold check. In `55-openroad-stapostpnr/nom_fast_1p32V_m40C/min.rpt`, `u_pio.use_prep` → `_7874_/D` arrived at 0.687002 ns against 0.698330 ns required (−0.011328 ns). Precheck and GLS were skipped.
 
-**Next gate:** increase the active post-CTS hold repair margin from 0.10 to 0.20 ns; post-global-route timing repair was disabled in that run. This targets extra data-path delay without relaxing the 20 ns clock or signoff checks. Local `make verify` and both cocotb RTL tests passed; check the rerouted timing report, precheck and GLS before step 3. Step 2 is complete for the current ISA.
+`754b74d` raised `PL_RESIZER_HOLD_SLACK_MARGIN` to 0.20 ns. The [8x4 build](https://github.com/abhictrl/protocol-emulator-asic/actions/runs/50174602875) passed GDS, precheck, gate-level simulation and the viewer. Post-route `55-openroad-stapostpnr/summary.rpt` reports worst setup slack +1.8059 ns, worst hold slack +0.0901 ns, and zero setup, hold, slew and capacitance violations. Precheck DRC and pin checks passed. Gate-level cocotb passed both shell tests.
+
+**Next gate:** rebuild 8x4 GDS, precheck and GLS for the pin-input revision. Step 3 is simulated locally; protocol programs in step 4 still need that physical check after the RTL change.
 
 Work in this order. Each change gets a focused test, `make verify`, a scratch mutation for a new checker, updated evidence, `git diff --check`, then a separate commit and push to `origin/main`. Confirm the remote SHA. Check `gh run list --commit "$(git rev-parse HEAD)"` and `gh run view RUN_ID --log-failed` for failures. Markdown-only pushes skip GDS. Track physical results by RTL revision; do not count an in-progress build as a pass.
 
 1. **P0 — recover the 20 ns instruction path.** Split the four dependent reads across clocks; keep the 66-byte image, 434-clock UART bits and tick-edge input sampling. Define and test the instruction budget at divider 1, the four-step cutoff, delayed holds, stalls, back-to-back pulls, pause and reset. Compare model and RTL, including a byte presented only on the tick. Inspect the next `gds` post-route setup/hold and slew reports; require a passing build, `precheck` and `gl_test` before expanding hardware. Revisit the path if still red; don't waive timing or silently lower the clock.
 2. **P0 — finish the existing toolchain and its tests.** Can proceed during hardening. Support the encoded 0–31 delays, model `pindirs`, reject malformed or out-of-range operands instead of truncating, and generate the host stream from assembly. Check exact bytes, word 31, PC wrap, ignored extra writes, reset/reload and pin traces with `make model`, `make sim-tt` and `make verify`. Use replayable model-vs-RTL vectors before growing the ISA.
-3. **P1 — pin input and host contract** (after 1–2). Resolve the collision between `pindirs[1:0]` and host controls, specify synchronized input sampling, waits/branches and how received bytes and consumption are exposed. `out` currently only changes pin 0; work out how to clock data without overwriting it. Document encodings and pin assignments in `isa.md`, `info.yaml` and `info.md` before relying on them. Test stall/resume, safe reset, no drive on host pins and host readback in the model, RTL and shell. Recheck 8x4 timing/area after RTL changes.
+3. **P1 — pin input and host contract** (after 1–2). Local simulation now covers synchronized pin sampling, `wait`/`in`/`push`/`jmp pin`, `set pin` so a clock can move without rewriting `out`'s data bit, host readback on `uo_out`, and host pins left undriven. Recheck 8x4 timing/area after this RTL change before treating the contract as hardened.
 4. **P1 — protocol examples**, each using the same loader, assembler and independent pin-level checker. Run `make verify` and `(cd test && make)` with Icarus and `test/requirements.txt` installed. Add each checker to regression before moving on.
    - UART: retain 115200 TX and add RX; check idle/start, sample phase, LSB order, stop/framing errors and consecutive characters at common baud settings.
    - SPI controller: modes 0–3; verify CS boundaries, CPOL idle, CPHA launch/sample edges, eight clocks and known MOSI/MISO bytes against a peripheral model.
@@ -75,8 +78,8 @@ Deadline **18 January 2027**. Status here is for the final candidate, not bring-
 | --- | --- |
 | Public repository | public on 2026-12-14 (`gh repo view --json visibility`); recheck at release |
 | Passing Tiny Tapeout 8x4 GDS precheck & GLS | not yet |
-| Architecture and instruction-set doc | partial: TX engine and loader |
-| Assembler | verified for current ISA; extend with step 3 |
+| Architecture and instruction-set doc | partial: TX/RX engine, pin map and loader |
+| Assembler | verified for the current ISA, including wait/in/push |
 | UART, SPI, and I2C example programs | partial: UART TX only |
 | Verification write-up | partial: directed tests |
 | AI-usage note | not yet |

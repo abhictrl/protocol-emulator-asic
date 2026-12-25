@@ -2,7 +2,7 @@
 
 `make verify` runs Verilator lint, four self-checking SystemVerilog benches and the Python assembler/model checks.
 
-Tiny Tapeout cocotb ([test/test.py](../test/test.py), [test/tb.v](../test/tb.v)) loads the assembled UART image and checks `0xA5` at the pins. A second program checks holds, output enables, word 31 wrap and an excess load byte using only the shell pins. These tests are shared by GitHub Actions RTL (`test.yaml`) and post-PnR gate-level simulation (`gds.yaml` / `gl_test`). See [milestones.md](milestones.md) for revision-specific results.
+Tiny Tapeout cocotb ([test/test.py](../test/test.py), [test/tb.v](../test/tb.v)) loads the assembled UART image and checks `0xA5` at the pins. A second program checks holds, output enables, word 31 wrap and an excess load byte using only the shell pins. A third program samples protocol pin 1, pushes `0xFF`, and requires `rx_read` before the pin view returns. These tests are shared by GitHub Actions RTL (`test.yaml`) and post-PnR gate-level simulation (`gds.yaml` / `gl_test`). See [milestones.md](milestones.md) for revision-specific results.
 
 This is directed and lightly random simulation. It is not formal verification. Assertions and formal checks are Milestone 3.
 
@@ -13,9 +13,9 @@ Stimulus changes on `negedge clk`. The DUT samples on `posedge clk`. Outputs are
 The golden frame is `{stop, data[7:0], start}` = `{1, data, 0}`, sent from index 0:
 
 - `tb/uart_tx_tb.sv` (100 MHz, `CLKS_PER_BIT = 868`): checks every one of the 8680 clocks that `tx` equals the expected bit and `tx_busy` is 1, then checks `tx == 1` and `tx_busy == 0` on the following clock.
-- `tb/tt_um_tb.sv` (50 MHz, divider 434): drives the shell's 66-byte host load, checks `0xA5` over all 4340 frame clocks including unused outputs, resets, checks idle before reload, then reloads and checks `0x55`.
+- `tb/tt_um_tb.sv` (50 MHz, divider 434): drives the shell's 66-byte host load, checks `0xA5` over all 4340 frame clocks including unused outputs, resets, checks idle before reload, then reloads and checks `0x55`. A later divider-5 program samples pin 1, checks the pushed `0xFF` on `uo_out`, and checks that `rx_read` returns the pin view. Host pins `uio[1:0]` and `uio[7]` stay released.
 - `tb/pio_sm_tb.sv` (50 MHz, divider 434): standalone UART image; seven directed bytes, three back-to-back frames and a fresh frame after asynchronous mid-frame reset.
-- `tb/pio_trace.py` and `tb/pio_trace_tb.sv`: compare `pc`, `x`, OSR, hold, pins, directions and byte acceptance after every clock with the tick model. Exercise dividers 0 (fallback), 1, 2 and 5; pause/restart, tick-only valid, speculative rollback, consecutive pulls, instruction budget, delayed holds, excess load strobe and word 31 wrap. This bench observes internal RTL state, not a gate netlist.
+- `tb/pio_trace.py` and `tb/pio_trace_tb.sv`: compare `pc`, `x`, OSR, ISR, hold, pins, directions, receive state and byte acceptance after every clock with the tick model. Exercise dividers 0 (fallback), 1, 2 and 5; pause/restart, tick-only valid, speculative rollback, consecutive pulls, instruction budget, delayed holds, excess load strobe, word 31 wrap, `wait`, `in`, `push` and `rx_read`. This bench observes internal RTL state, not a gate netlist.
 
 ## Standalone M1 UART checker
 
@@ -83,16 +83,18 @@ On 2026-12-14 the differential bench rejected three separate scratch copies of `
 
 The same day, forcing all assembled delays to zero in memory failed three independent unit tests: instruction fields, last-address image and pin timing.
 
+On 2026-12-24 the differential bench rejected scratch copies that shifted `isr` toward bit 0 and that inverted `wait` polarity. The shell bench rejected a scratch copy that drove `uio_oe` from the old `pindirs[4:0]` mapping, which would enable a host pin.
+
 ## Last verified
 
 | | |
 | --- | --- |
-| Date | 2026-12-14 |
+| Date | 2026-12-24 |
 | Command | `make verify` |
 | Lint | Verilator 5.052, `-Wall`, clean (`uart_tx`, `pio_sm` and shell) |
 | `uart_tx_tb` (100 MHz, `CLKS_PER_BIT=868`) | `TEST PASSED`, 34 frames, 0 errors, 8680 clocks/frame, `$finish` at 3 ms |
-| `tt_um_tb`, `pio_sm_tb` (50 MHz, divider 434) | `TEST PASSED`, two shell loads and 11 standalone engine frames |
-| `pio_trace_tb` | `TEST PASSED`, 3565 model/RTL clocks |
-| Python model | seven directed bytes and three consecutive frames; reset image matched; six unit tests passed |
-| Local cocotb RTL | Verilator 5.052, Python 3.13, cocotb 2.0.1: UART and delay/wrap tests both passed; results XML checked |
-| GDS / Precheck / GLS | **not yet verified** for the split engine |
+| `tt_um_tb`, `pio_sm_tb` (50 MHz, divider 434) | `TEST PASSED`, two shell loads, one receive readback and 11 standalone engine frames |
+| `pio_trace_tb` | `TEST PASSED`, 4465 model/RTL clocks |
+| Python model | seven directed bytes and three consecutive frames; reset image matched; seven unit tests passed |
+| Local cocotb RTL | Verilator 5.052, Python 3.13, cocotb 2.0.1: UART, delay/wrap and pin-input/readback tests passed; results XML checked |
+| GDS / Precheck / GLS | **not yet verified** for this pin-input revision. `754b74d` passed those jobs on 2026-12-17 |

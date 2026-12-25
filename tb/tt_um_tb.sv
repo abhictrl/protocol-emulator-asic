@@ -89,8 +89,10 @@ module tt_um_tb;
                 check_bit(uo_out[0], exp_bit, "tx");
                 check_bit(uo_out[4:1] == 4'b0, 1'b1, "uo_out[4:1]");
                 check_bit(uo_out[7:5] == 3'b0, 1'b1, "uo_out[7:5]");
-                check_bit(uio_out == 8'h00, 1'b1, "uio_out");
-                check_bit(uio_oe == 8'h00, 1'b1, "uio_oe");
+                check_bit(uio_out[2], exp_bit, "uio tx");
+                check_bit(uio_out[7:3] == 5'b0 && uio_out[1:0] == 2'b0, 1'b1, "uio_out host");
+                check_bit(uio_oe == 8'h04, 1'b1, "uio_oe");
+                check_bit(uio_oe[1:0] == 2'b0 && uio_oe[7] == 1'b0, 1'b1, "host pins released");
             end
         end
     endtask
@@ -120,13 +122,15 @@ module tt_um_tb;
 
         image[0] = 8'hB2;
         image[1] = 8'h01;
-        image[2] = 8'h00; image[3] = 8'h60; // pull
-        image[4] = 8'h00; image[5] = 8'h20; // set pins, 0
-        image[6] = 8'h47; image[7] = 8'h20; // set x, 7
-        image[8] = 8'h00; image[9] = 8'h40; // out
-        image[10] = 8'h43; image[11] = 8'h00; // jmp x--, 3
-        image[12] = 8'h01; image[13] = 8'h20; // set pins, 1
-        for (int i = 14; i < NBYTES; i++) begin
+        image[2] = 8'h21; image[3] = 8'h20; // set pindirs, 1
+        image[4] = 8'h00; image[5] = 8'h60; // pull
+        image[6] = 8'h00; image[7] = 8'h20; // set pins, 0
+        image[8] = 8'h47; image[9] = 8'h20; // set x, 7
+        image[10] = 8'h00; image[11] = 8'h40; // out
+        image[12] = 8'h44; image[13] = 8'h00; // jmp x--, 4
+        image[14] = 8'h01; image[15] = 8'h20; // set pins, 1
+        image[16] = 8'h01; image[17] = 8'h00; // jmp 1
+        for (int i = 18; i < NBYTES; i++) begin
             image[i] = 8'h00;
         end
 
@@ -161,6 +165,44 @@ module tt_um_tb;
         send(8'h55);
         @(negedge clk);
         check_bit(uo_out[0], 1'b1, "after reload frame");
+
+        // Receive path: sample pin 1, push the byte, then host-read it.
+        rst_n = 1'b0;
+        @(negedge clk);
+        rst_n  = 1'b1;
+        uio_in = 8'h00;
+        ui_in  = 8'h00;
+        repeat (4) @(negedge clk);
+        write_byte(8'h05); // divider 5
+        write_byte(8'h00);
+        write_byte(8'h47); write_byte(8'h20); // set x, 7
+        write_byte(8'h01); write_byte(8'h80); // in pin 1
+        write_byte(8'h41); write_byte(8'h00); // jmp x--, 1
+        write_byte(8'h00); write_byte(8'ha0); // push
+        write_byte(8'h04); write_byte(8'h00); // jmp 4
+        for (int i = 12; i < 64; i++) begin
+            write_byte(8'h00);
+        end
+        uio_in = 8'h08; // pin 1 high before run so the synchronizer settles
+        repeat (4) @(negedge clk);
+        uio_in = 8'h0a; // run, pin 1 high on uio[3]
+        begin
+            int guard;
+            guard = 0;
+            do begin
+                @(negedge clk);
+                guard++;
+                if (guard > 200) begin
+                    $fatal(1, "push did not present a received byte");
+                end
+            end while (uo_out !== 8'hff);
+        end
+        check_bit(uio_oe[1:0] == 2'b0 && uio_oe[7] == 1'b0, 1'b1, "rx host pins");
+        uio_in = 8'h8a; // rx_read
+        repeat (12) @(negedge clk);
+        uio_in = 8'h0a;
+        @(negedge clk);
+        check_bit(uo_out == 8'h01, 1'b1, "rx_read returns the pin view");
 
         if (errors == 0) begin
             $display(" TEST PASSED");

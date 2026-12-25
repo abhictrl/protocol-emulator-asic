@@ -1,3 +1,4 @@
+    set pindirs, 1
 loop:
     pull
     set pins, 0

@@ -34,24 +34,24 @@ pinout:
   ui[7]: "load_d7 / din7"
 
   # Outputs
-  uo[0]: "pin0_tx"
-  uo[1]: "pin1"
-  uo[2]: "pin2"
-  uo[3]: "pin3"
-  uo[4]: "pin4"
-  uo[5]: ""
-  uo[6]: ""
-  uo[7]: ""
+  uo[0]: "pin0_tx / rx0"
+  uo[1]: "pin1 / rx1"
+  uo[2]: "pin2 / rx2"
+  uo[3]: "pin3 / rx3"
+  uo[4]: "pin4 / rx4"
+  uo[5]: "rx5"
+  uo[6]: "rx6"
+  uo[7]: "rx7"
 
   # Bidirectional pins
   uio[0]: "write_strobe / din_valid"
   uio[1]: "run"
-  uio[2]: ""
-  uio[3]: ""
-  uio[4]: ""
-  uio[5]: ""
-  uio[6]: ""
-  uio[7]: ""
+  uio[2]: "pin0"
+  uio[3]: "pin1"
+  uio[4]: "pin2"
+  uio[5]: "pin3"
+  uio[6]: "pin4"
+  uio[7]: "rx_read"
 
 # Do not change!
 yaml_version: 6

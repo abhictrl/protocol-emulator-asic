@@ -39,8 +39,10 @@ async def check_frame(dut, byte: int) -> None:
             assert tx == exp_bit, (
                 f"frame 0x{byte:02x} bit {bit_i} clk {c}: expected {exp_bit}, got {tx}"
             )
-            assert int(dut.uio_oe.value) == 0
-            assert int(dut.uio_out.value) == 0
+            assert int(dut.uio_oe.value) == 0x04
+            assert (int(dut.uio_out.value) >> 2) & 1 == exp_bit
+            assert int(dut.uio_oe.value) & 0x83 == 0
+            assert int(dut.uio_out.value) & 0x83 == 0
 
 
 async def send(dut, byte: int) -> None:
@@ -96,5 +98,30 @@ async def test_delays_and_wrap(dut):
         await FallingEdge(dut.clk)
         tick = cycle // divider
         assert int(dut.uo_out.value) == (4 if tick else 1), cycle
-        assert int(dut.uio_out.value) == 0, cycle
-        assert int(dut.uio_oe.value) == (16 if tick % 6 in (3, 4, 5) else 0), cycle
+        assert int(dut.uio_out.value) == ((4 << 2) if tick else (1 << 2)), cycle
+        driven = 16 if tick % 6 in (3, 4, 5) else 0
+        assert int(dut.uio_oe.value) == (driven << 2), cycle
+        assert int(dut.uio_oe.value) & 0x83 == 0, cycle
+
+
+@cocotb.test()
+async def test_pin_input_and_readback(dut):
+    """Sample a protocol pin, push the byte, and require a host read strobe."""
+    await reset(dut)
+    source = "set x, 7\nloop:\nin pin 1\njmp x--, loop\npush\njmp 4\n"
+    await load_program(dut, source, 5)
+    dut.uio_in.value = 0x08
+    await ClockCycles(dut.clk, 4)
+    dut.uio_in.value = 0x0A
+    for _ in range(200):
+        await FallingEdge(dut.clk)
+        if int(dut.uo_out.value) == 0xFF:
+            break
+    else:
+        raise AssertionError("push did not present the received byte")
+    assert int(dut.uio_oe.value) & 0x83 == 0
+    dut.uio_in.value = 0x8A
+    await ClockCycles(dut.clk, 12)
+    dut.uio_in.value = 0x0A
+    await FallingEdge(dut.clk)
+    assert int(dut.uo_out.value) == 0x01

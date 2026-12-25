@@ -11,7 +11,9 @@ You can also include images in this folder and reference them in the markdown. E
 
 This project is an entry for the Jane Street Protocol Emulator ASIC competition targeting the IHP 130nm CMOS5L process on an 8x4 Tiny Tapeout tile allocation.
 
-The top-level (`tt_um_abhictrl_protocol_emulator`) is one pin state machine. After reset the host writes a 16-bit clock divider and 32 instructions on `ui_in`, strobing `uio_in[0]` once per byte while `uio_in[1]` (`run`) is low. Raising `run` starts the program. The UART transmit program uses divider 434, so each instruction tick is one bit at 50 MHz (115207.4 baud, 64 ppm). `uo_out[0]` is the transmitted bit. `rst_n` clears the program, and the host loads it again.
+The top-level (`tt_um_abhictrl_protocol_emulator`) is one pin state machine. After reset the host writes a 16-bit clock divider and 32 instructions on `ui_in`, strobing `uio_in[0]` once per byte while `uio_in[1]` (`run`) is low. Raising `run` starts the program. The UART transmit program uses divider 434, so each instruction tick is one bit at 50 MHz (115207.4 baud, 64 ppm). `uo_out[0]` is the transmitted bit, and the same bit is driven on `uio[2]` after the program sets the pin direction. `rst_n` clears the program, and the host loads it again.
+
+Protocol pins 0..4 are `uio[6:2]`. `uio[0]`, `uio[1]` and `uio[7]` stay inputs. A receive program samples those protocol pins, shifts the bits into the engine, and `push` places the byte on `uo_out[7:0]`. The host holds `uio[7]` high across a tick to consume that byte.
 
 ## How to test
 
@@ -23,4 +25,4 @@ The top-level (`tt_um_abhictrl_protocol_emulator`) is one pin state machine. Aft
 
 ## External hardware
 
-None required for the Milestone 1 UART transmitter bring-up. A 3.3 V USB-UART adapter can monitor `uo_out[0]` at 115200 8-N-1. Future milestones targeting I2C will document external open-drain pull-up resistors on a Pmod.
+None required for UART transmit. A 3.3 V USB-UART adapter can monitor `uo_out[0]` or `uio[2]` at 115200 8-N-1. Future I2C programs will document external open-drain pull-up resistors on a Pmod.

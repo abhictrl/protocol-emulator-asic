@@ -4,23 +4,30 @@
 // prepares instructions; compare committed state and handshakes every clock.
 module pio_trace_tb;
     logic clk;
-    logic [19:0] drive;
-    logic [36:0] expected;
-    logic [36:0] actual;
+    logic [25:0] drive;
+    logic [53:0] expected;
+    logic [53:0] actual;
     logic [4:0] pins, pindirs;
-    logic ready;
+    logic [7:0] isr, rx_data;
+    logic ready, rx_valid;
+    logic load_complete;
     integer fd, count, fields;
 
     initial clk = 1'b0;
     always #10 clk <= ~clk;
 
     pio_sm #(.LOAD_UART_IMAGE(1'b0)) dut (
-        .clk(clk), .rst_n(drive[19]), .run(drive[18]),
-        .wr_stb(drive[17]), .wr_data(drive[16:9]),
-        .din_valid(drive[8]), .din(drive[7:0]), .din_ready(ready),
-        .pins(pins), .pindirs(pindirs)
+        .clk(clk), .rst_n(drive[25]), .run(drive[24]),
+        .wr_stb(drive[23]), .wr_data(drive[22:15]),
+        .din_valid(drive[14]), .din(drive[13:6]),
+        .rx_read(drive[5]), .pin_in(drive[4:0]),
+        .din_ready(ready), .pins(pins), .pindirs(pindirs),
+        .isr(isr), .rx_data(rx_data), .rx_valid(rx_valid),
+        .load_complete(load_complete)
     );
-    assign actual = {ready, dut.pc, dut.x_reg, dut.osr, dut.hold, pindirs, pins};
+    wire _unused_load_complete = load_complete;
+    assign actual = {ready, dut.pc, dut.x_reg, dut.osr, dut.hold, pindirs, pins,
+                     isr, rx_data, rx_valid};
 
     initial begin
         fd = $fopen("obj_dir/pio_trace.txt", "r");

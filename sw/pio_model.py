@@ -62,6 +62,13 @@ def field(token: str, raw: str) -> int:
     return value
 
 
+def pin_field(token: str, raw: str) -> int:
+    value = field(token, raw)
+    if value > 4:
+        raise ValueError(f"pin outside 0..4 at {raw}")
+    return value
+
+
 def assemble_line(line: str, labels: dict[str, int], raw: str) -> int:
     suffix = re.search(r"\s*\[([^\[\]]+)\]$", line)
     delay = 0
@@ -70,16 +77,40 @@ def assemble_line(line: str, labels: dict[str, int], raw: str) -> int:
         line = line[:suffix.start()]
     if line == "out":
         return encode(0b010, delay, 0, 0)
+    pin_set = re.fullmatch(
+        r"set\s+(pin|pindir)\s+([^,\s]+)\s*,\s*(\S+)", line
+    )
+    if pin_set:
+        dest = 0b011 if pin_set[1] == "pin" else 0b100
+        pin = pin_field(pin_set[2], raw)
+        value = field(pin_set[3], raw)
+        if value > 1:
+            raise ValueError(f"pin value must be 0 or 1 at {raw}")
+        return encode(0b001, delay, dest, (pin << 1) | value)
     assignment = re.fullmatch(r"set\s+(pins|pindirs|x)(?:\s*,\s*|\s+)(\S+)", line)
     if assignment and assignment[1] != "x":
         dest = 0 if assignment[1] == "pins" else 1
         return encode(0b001, delay, dest, field(assignment[2], raw))
+    incoming = re.fullmatch(r"in\s+pin\s+(\S+)", line)
+    if incoming:
+        return encode(0b100, delay, 0, pin_field(incoming[1], raw))
     if suffix:
         raise ValueError(f"delay requires a scheduling instruction at {raw}")
     if assignment:
         return encode(0b001, 0, 2, field(assignment[2], raw))
     if line == "pull":
         return encode(0b011, 0, 0, 0)
+    if line == "push":
+        return encode(0b101, 0, 0, 0)
+    wait = re.fullmatch(r"wait\s+([01])\s+pin\s+(\S+)", line)
+    if wait:
+        return encode(0b110, 0, int(wait[1]), pin_field(wait[2], raw))
+    pin_jump = re.fullmatch(r"jmp\s+pin\s+([^,\s]+)\s*,\s*(\S+)", line)
+    if pin_jump:
+        pin = pin_field(pin_jump[1], raw)
+        target = pin_jump[2]
+        addr = labels[target] if target in labels else field(target, raw)
+        return encode(0b000, pin, 0b011, addr)
     branch = re.fullmatch(r"jmp\s+(?:(x--|x==0)(?:\s*,\s*|\s+))?(\S+)", line)
     if branch:
         cond = {None: 0, "x==0": 1, "x--": 2}[branch[1]]
@@ -98,6 +129,12 @@ def load_stream(program: list[int], divider: int) -> bytes:
     return struct.pack("<33H", divider, *program)
 
 
+def pin_bit(pin_in: int, index: int) -> int:
+    if not 0 <= index <= 4:
+        return 0
+    return (pin_in >> index) & 1
+
+
 class Machine:
     def __init__(self, program: list[int], divider: int = 434) -> None:
         self.mem = list(program)
@@ -105,25 +142,46 @@ class Machine:
         self.pc = 0
         self.x = 0
         self.osr = 0
+        self.isr = 0
         self.pins = 0b00001
         self.pindirs = 0
         self.hold = 0
+        self.rx_data = 0
+        self.rx_valid = False
 
-    def tick(self, data: int | None) -> bool:
-        """Advance one divider tick. data is the waiting byte, or None.
+    def tick(
+        self,
+        data: int | None,
+        pin_in: int = 0,
+        rx_read: bool = False,
+    ) -> bool:
+        """Advance one divider tick.
 
-        Returns True when pull consumes data.
+        data is the waiting pull byte, or None. pin_in is the sampled
+        protocol input. rx_read consumes a pending push. Returns True
+        when pull consumes data.
         """
+        if rx_read:
+            self.rx_valid = False
         if self.hold:
             self.hold -= 1
             return False
         took = False
-        for _ in range(self.chain):
+        data_box = [data]
+
+        def step(preview: bool) -> str:
+            nonlocal took
             word = self.mem[self.pc]
             op = (word >> 13) & 7
             delay = (word >> 8) & 31
             opa = (word >> 5) & 7
             opb = word & 31
+            tick_only = (
+                op in (0b101, 0b110)
+                or (op == 0b000 and opa == 0b011)
+            )
+            if preview and tick_only:
+                return "block"
             if op == 0b000:
                 if opa == 0b001:
                     self.pc = opb if self.x == 0 else (self.pc + 1) & 31
@@ -133,36 +191,90 @@ class Machine:
                         self.pc = opb
                     else:
                         self.pc = (self.pc + 1) & 31
+                elif opa == 0b011:
+                    self.pc = opb if pin_bit(pin_in, delay) else (self.pc + 1) & 31
                 else:
                     self.pc = opb
-            elif op == 0b001 and opa == 0b010:
+                return "cont"
+            if op == 0b001 and opa == 0b010:
                 self.x = opb
                 self.pc = (self.pc + 1) & 31
-            elif op == 0b011:
-                if data is None:
-                    return took
-                self.osr = data & 0xFF
+                return "cont"
+            if op == 0b011:
+                if data_box[0] is None:
+                    return "stall"
+                self.osr = data_box[0] & 0xFF
                 took = True
-                data = None
+                data_box[0] = None
                 self.pc = (self.pc + 1) & 31
-            elif op == 0b001 and opa == 0b000:
+                return "cont"
+            if op == 0b101:
+                if self.rx_valid:
+                    return "stall"
+                self.rx_data = self.isr
+                self.rx_valid = True
+                self.pc = (self.pc + 1) & 31
+                return "cont"
+            if op == 0b110:
+                if pin_bit(pin_in, opb) != (opa & 1):
+                    return "stall"
+                self.pc = (self.pc + 1) & 31
+                return "cont"
+            if preview:
+                return "block"
+            if op == 0b001 and opa == 0b000:
                 self.pins = opb
                 self.pc = (self.pc + 1) & 31
                 self.hold = delay
-                return took
-            elif op == 0b001 and opa == 0b001:
+                return "sched"
+            if op == 0b001 and opa == 0b001:
                 self.pindirs = opb
                 self.pc = (self.pc + 1) & 31
                 self.hold = delay
-                return took
-            elif op == 0b010:
+                return "sched"
+            if op == 0b001 and opa == 0b011:
+                pin = opb >> 1
+                if pin <= 4:
+                    if opb & 1:
+                        self.pins |= 1 << pin
+                    else:
+                        self.pins &= ~(1 << pin)
+                self.pc = (self.pc + 1) & 31
+                self.hold = delay
+                return "sched"
+            if op == 0b001 and opa == 0b100:
+                pin = opb >> 1
+                if pin <= 4:
+                    if opb & 1:
+                        self.pindirs |= 1 << pin
+                    else:
+                        self.pindirs &= ~(1 << pin)
+                self.pc = (self.pc + 1) & 31
+                self.hold = delay
+                return "sched"
+            if op == 0b010:
                 self.pins = (self.pins & 0b11110) | (self.osr & 1)
                 self.osr = (self.osr >> 1) & 0xFF
                 self.pc = (self.pc + 1) & 31
                 self.hold = delay
-                return took
-            else:
+                return "sched"
+            if op == 0b100:
+                self.isr = ((pin_bit(pin_in, opb) << 7) | (self.isr >> 1)) & 0xFF
                 self.pc = (self.pc + 1) & 31
+                self.hold = delay
+                return "sched"
+            self.pc = (self.pc + 1) & 31
+            return "cont"
+
+        if self.chain == 4:
+            for _ in range(2):
+                status = step(preview=True)
+                if status != "cont":
+                    break
+        for _ in range(2):
+            status = step(preview=False)
+            if status != "cont":
+                break
         return took
 
 
@@ -176,14 +288,17 @@ def run_bytes(program: list[int], payload: list[int]) -> list[int]:
     bits: list[int] = []
     # One tick past the last stop bit is enough for a queued next start,
     # and shows the stall level when the queue is empty.
-    limit = 10 * len(payload) + 2
+    limit = 10 * len(payload) + 4
     for _ in range(limit):
         data = waiting[0] if waiting else None
         took = machine.tick(data)
         if took:
             waiting.pop(0)
         bits.append(machine.pins & 1)
-    return bits
+    start = next((i for i, bit in enumerate(bits) if bit == 0), None)
+    if start is None:
+        return bits
+    return bits[start:]
 
 
 def rtl_image() -> list[int]:
