@@ -22,3 +22,5 @@ test/host_interface/results.xml
 test/host_interface/__pycache__/
 .DS_Store
 .cursor/
+__pycache__/
+*.py[cod]
