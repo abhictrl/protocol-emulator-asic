@@ -3,17 +3,17 @@
 // tt_um_abhictrl_protocol_emulator.sv
 // Tiny Tapeout CMOS5L 8x4 shell around the pin state machine.
 //
-// H3B integrates the verified host_cdc and host_load_ctrl path.
-// LOAD_UART_IMAGE remains disabled. TX buffering is H4. RX handshake is H5.
+// H4 integrates TX buffering on top of the H3B load path.
+// LOAD_UART_IMAGE remains disabled. RX handshake is H5.
 // Internal pio_sm pins remain five bits until H6. Only protocol pins 0-3
 // are bonded. Internal pin 4 cannot drive a host handshake pin.
 //
 // Clock: 50 MHz. Host GPIO is asynchronous to clk.
 //
 // Pin contract:
-//   ui_in[7:0]  bundled program-load data
-//   uio[0]      asynchronous load request input, never driven
-//   uio[1]      registered load acknowledge output
+//   ui_in[7:0]  bundled program-load or TX data
+//   uio[0]      asynchronous load/TX request input, never driven
+//   uio[1]      registered shared load/TX acknowledge output
 //   uio[5:2]    protocol pins 3:0
 //   uio[6]      reserved RX valid output, driven zero
 //   uio[7]      asynchronous RX acknowledge input, never driven
@@ -21,6 +21,7 @@
 //
 // Shared rst_n_int is asynchronously asserted and synchronously released.
 // After startup qualification, 66 completed load handshakes start execution.
+// Later requests are TX transactions into the one-byte buffer.
 
 module tt_um_abhictrl_protocol_emulator (
     input  wire [7:0] ui_in,
@@ -38,9 +39,13 @@ module tt_um_abhictrl_protocol_emulator (
     logic       rx_ack_sync;
     logic       host_ready;
     logic       load_wr_stb;
-    logic       load_ack;
+    logic       host_ack;
     logic       run;
+    logic       tx_accept;
+    logic [7:0] tx_data;
+    logic       tx_full;
     logic       din_ready;
+    logic       din_consume;
     logic [4:0] pins;
     logic [4:0] pindirs;
     logic [7:0] isr;
@@ -68,9 +73,24 @@ module tt_um_abhictrl_protocol_emulator (
         .host_ready    (host_ready),
         .req_sync      (req_sync),
         .load_complete (load_complete),
+        .tx_accept     (tx_accept),
         .load_wr_stb   (load_wr_stb),
-        .load_ack      (load_ack),
+        .host_ack      (host_ack),
         .run           (run)
+    );
+
+    host_tx_ctrl u_tx (
+        .clk        (clk),
+        .rst_n_int  (rst_n_int),
+        .host_ready (host_ready),
+        .run        (run),
+        .req_sync   (req_sync),
+        .host_ack   (host_ack),
+        .ui_in      (ui_in),
+        .din_consume(din_consume),
+        .tx_accept  (tx_accept),
+        .tx_data    (tx_data),
+        .tx_full    (tx_full)
     );
 
     // Resolve protocol pads 0-3 on uio[5:2]. A driven pin reads back its
@@ -95,11 +115,12 @@ module tt_um_abhictrl_protocol_emulator (
         .run           (run),
         .wr_stb        (load_wr_stb),
         .wr_data       (ui_in),
-        .din           (8'h00),
-        .din_valid     (1'b0),
+        .din           (tx_data),
+        .din_valid     (tx_full),
         .pin_in        ({1'b0, pin_sync}),
         .rx_read       (1'b0),
         .din_ready     (din_ready),
+        .din_consume   (din_consume),
         .pins          (pins),
         .pindirs       (pindirs),
         .isr           (isr),
@@ -108,10 +129,11 @@ module tt_um_abhictrl_protocol_emulator (
         .load_complete (load_complete)
     );
 
-    // RX data and RX valid stay inactive until H5. Handshake outputs are
-    // registered in host_load_ctrl or tied to a constant.
+    // RX data and RX valid stay inactive until H5. The shared acknowledge
+    // is the registered host_ack output. No second acknowledge source is
+    // combined after that register.
     assign uo_out  = 8'h00;
-    assign uio_out = {1'b0, 1'b0, pins[3:0], load_ack, 1'b0};
+    assign uio_out = {1'b0, 1'b0, pins[3:0], host_ack, 1'b0};
     // uio[1] and uio[6] are always driven. uio[0] and uio[7] are never
     // driven. Protocol enables use only pindirs[3:0]. Reset drives 8'h42.
     assign uio_oe  = {1'b0, 1'b1, pindirs[3:0], 1'b1, 1'b0};

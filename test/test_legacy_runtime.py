@@ -1,12 +1,12 @@
 # SPDX-FileCopyrightText: © 2026 Abhishek Rana
 # SPDX-License-Identifier: Apache-2.0
 
-"""Deferred shell tests for runtime TX and RX handshake.
+"""Deferred shell tests for runtime RX handshake.
 
 These tests preserve the pre-H3B UART transmit and receive-readback
-intent. They are not part of the default H3B regression because TX
-buffering is H4 and the RX handshake is H5. Restore them to
-test/Makefile after those channels exist.
+intent. UART transmit is now covered by the default H4 regression.
+Receive-readback remains deferred because the RX handshake is H5.
+Restore the receive tests to test/Makefile after that channel exists.
 
 Standalone engine coverage remains in tb/pio_sm_tb.sv and
 tb/pio_trace_tb.sv.

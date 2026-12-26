@@ -21,19 +21,20 @@ project:
     - "pio_sm.sv"
     - "host_cdc.sv"
     - "host_load_ctrl.sv"
+    - "host_tx_ctrl.sv"
 
 # The pinout of your project. Leave unused pins blank. DO NOT delete or add any pins.
 # This section is for the datasheet/website. Use descriptive names (e.g., RX, TX, MOSI, SCL, SEG_A, etc.).
 pinout:
   # Inputs
-  ui[0]: "load_d0"
-  ui[1]: "load_d1"
-  ui[2]: "load_d2"
-  ui[3]: "load_d3"
-  ui[4]: "load_d4"
-  ui[5]: "load_d5"
-  ui[6]: "load_d6"
-  ui[7]: "load_d7"
+  ui[0]: "load_d0 / tx_d0"
+  ui[1]: "load_d1 / tx_d1"
+  ui[2]: "load_d2 / tx_d2"
+  ui[3]: "load_d3 / tx_d3"
+  ui[4]: "load_d4 / tx_d4"
+  ui[5]: "load_d5 / tx_d5"
+  ui[6]: "load_d6 / tx_d6"
+  ui[7]: "load_d7 / tx_d7"
 
   # Outputs
   uo[0]: "rx0_reserved"
@@ -46,8 +47,8 @@ pinout:
   uo[7]: "rx7_reserved"
 
   # Bidirectional pins
-  uio[0]: "load_req"
-  uio[1]: "load_ack"
+  uio[0]: "load_req / tx_req"
+  uio[1]: "load_ack / tx_ack"
   uio[2]: "pin0"
   uio[3]: "pin1"
   uio[4]: "pin2"

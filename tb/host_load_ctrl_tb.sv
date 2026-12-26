@@ -32,6 +32,7 @@ module host_load_ctrl_tb;
     logic       run;
     logic       load_complete;
     logic       din_ready;
+    logic       din_consume;
     logic [4:0] pins;
     logic [4:0] pindirs;
     logic [7:0] isr;
@@ -73,8 +74,9 @@ module host_load_ctrl_tb;
         .host_ready   (host_ready),
         .req_sync     (req_sync),
         .load_complete(load_complete),
+        .tx_accept    (1'b0),
         .load_wr_stb  (load_wr_stb),
-        .load_ack     (load_ack),
+        .host_ack     (load_ack),
         .run          (run)
     );
 
@@ -91,6 +93,7 @@ module host_load_ctrl_tb;
         .pin_in       (5'b0),
         .rx_read      (1'b0),
         .din_ready    (din_ready),
+        .din_consume  (din_consume),
         .pins         (pins),
         .pindirs      (pindirs),
         .isr          (isr),
@@ -99,7 +102,7 @@ module host_load_ctrl_tb;
         .load_complete(load_complete)
     );
 
-    wire _unused = &{din_ready, isr, rx_data, rx_valid, rx_ack_sync, 1'b0};
+    wire _unused = &{din_ready, din_consume, isr, rx_data, rx_valid, rx_ack_sync, 1'b0};
 
     initial clk = 1'b0;
     always #(CLK_NS/2) clk <= ~clk;

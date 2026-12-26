@@ -7,11 +7,12 @@ Standalone host-interface benches are separate:
 ```sh
 make lint-host-cdc && make sim-host-cdc
 make lint-host-load && make sim-host-load
+make lint-host-tx && make sim-host-tx
 ```
 
 Those targets do not change the default `make verify` regression. Check counts are simulation results from directed tests and, in the load integration bench, randomized request timing. They are not functional coverage, formal proof, or exhaustive verification.
 
-Tiny Tapeout cocotb ([test/test.py](../test/test.py), [test/tb.v](../test/tb.v)) now exercises the H3B shell through external pins: reset enables, four-phase load, autonomous protocol execution, incomplete images, word 31, programmed holds, pin-4 isolation, pin sampling, reset/reload, and ignored post-load requests. These tests are shared by GitHub Actions RTL (`test.yaml`) and later post-PnR gate-level simulation. UART transmit and receive-readback shell tests are preserved in [test/test_legacy_runtime.py](../test/test_legacy_runtime.py) and deferred to H4 and H5. Directed H3B host-interface tests live in [test/host_interface/](../test/host_interface/). D09 remains in that suite and is excluded until TX buffering exists. See [milestones.md](milestones.md) for revision-specific results.
+Tiny Tapeout cocotb ([test/test.py](../test/test.py), [test/tb.v](../test/tb.v)) now exercises the H4 shell through external pins: reset enables, four-phase load, autonomous protocol execution, incomplete images, word 31, programmed holds, pin-4 isolation, pin sampling, reset/reload, TX accept without reload, UART frames on `uio[2]`, held-request single transmission, backpressure, divider 434 timing, and reset during transmission. These tests are shared by GitHub Actions RTL (`test.yaml`) and later post-PnR gate-level simulation. Receive-readback shell tests are preserved in [test/test_legacy_runtime.py](../test/test_legacy_runtime.py) and deferred to H5. Directed H4 host-interface tests live in [test/host_interface/](../test/host_interface/), including D09. See [milestones.md](milestones.md) for revision-specific results.
 
 This is directed and lightly random simulation. It is not formal verification. Assertions and formal checks are Milestone 3.
 
@@ -22,7 +23,7 @@ The UART, shell, engine, and differential benches change synchronous stimulus on
 The golden frame is `{stop, data[7:0], start}` = `{1, data, 0}`, sent from index 0:
 
 - `tb/uart_tx_tb.sv` (100 MHz, `CLKS_PER_BIT = 868`): checks every one of the 8680 clocks that `tx` equals the expected bit and `tx_busy` is 1, then checks `tx == 1` and `tx_busy == 0` on the following clock.
-- `tb/tt_um_tb.sv` (50 MHz): drives the H3B four-phase 66-byte host load, checks reset `uio_oe = 8'h42`, rejects a 65-byte image, executes an autonomous protocol-pin pattern, ignores a post-load request, resets and reloads, executes word 31, checks that internal pin 4 cannot disturb `uio[6]`, and samples protocol pin 1. UART frame checks and receive-readback are deferred at shell level. The standalone engine benches still cover those behaviors.
+- `tb/tt_um_tb.sv` (50 MHz): drives the H4 four-phase 66-byte host load, checks reset `uio_oe = 8'h42`, rejects a 65-byte image, executes an autonomous protocol-pin pattern, accepts a post-load TX byte without reloading, resets and reloads, executes word 31, checks that internal pin 4 cannot disturb `uio[6]`, samples protocol pin 1, and checks UART frames, identical payloads, a held TX request, delayed-pull backpressure, and reset during transmission. Receive-readback remains deferred at shell level. The standalone engine benches still cover receive behaviors.
 - `tb/pio_sm_tb.sv` (50 MHz, divider 434): standalone UART image; seven directed bytes, three back-to-back frames and a fresh frame after asynchronous mid-frame reset.
 - `tb/pio_trace.py` and `tb/pio_trace_tb.sv`: compare `pc`, `x`, OSR, ISR, hold, pins, directions, receive state and byte acceptance after every clock with the tick model. Exercise dividers 0 (fallback), 1, 2 and 5; pause/restart, tick-only valid, speculative rollback, consecutive pulls, instruction budget, delayed holds, excess load strobe, word 31 wrap, `wait`, `in`, `push` and `rx_read`. This bench observes internal RTL state, not a gate netlist.
 
@@ -96,29 +97,33 @@ On 2026-12-24 the differential bench rejected scratch copies that shifted `isr` 
 
 ## Standalone host-interface benches
 
-`tb/host_cdc_tb.sv` checks reset release, synchronizer latency, startup qualification, held controls, and repeated reset. `tb/host_load_ctrl_tb.sv` instantiates `host_cdc`, `host_load_ctrl`, and `pio_sm` with `LOAD_UART_IMAGE=0`. Directed tests cover reset, handshake protocol, and execution entry. The same bench also applies randomized request hold times and non-clock-aligned request offsets. A continuous monitor samples on `negedge clk` and counts write strobes, storage operations, and completed handshakes independently of the stimulus tasks.
+`tb/host_cdc_tb.sv` checks reset release, synchronizer latency, startup qualification, held controls, and repeated reset. `tb/host_load_ctrl_tb.sv` instantiates `host_cdc`, `host_load_ctrl`, and `pio_sm` with `LOAD_UART_IMAGE=0` and ties `tx_accept` inactive so L11 still checks that a post-load request cannot write another program byte or raise a standalone load acknowledge. Directed tests cover reset, handshake protocol, and execution entry. The same bench also applies randomized request hold times and non-clock-aligned request offsets. A continuous monitor samples on `negedge clk` and counts write strobes, storage operations, and completed handshakes independently of the stimulus tasks.
+
+`tb/host_tx_ctrl_tb.sv` instantiates the real `host_cdc`, `host_load_ctrl`, `host_tx_ctrl`, and `pio_sm` path. An independent scoreboard counts accepted bytes from a rising shared acknowledge during run, counts every asserted `din_ready` cycle as a consume observation, checks payload order against the committed OSR byte of the current directed programs, and checks that accepted minus consumed equals occupancy. Registered `tx_full` is compared with scoreboard occupancy on every settled sample, including samples where `din_ready` is asserted. Those directed programs leave the pulled byte in OSR; that comparison is not a universal OSR invariant for arbitrary programs that may immediately shift after `pull`. Directed cases cover empty-buffer accept, held request beyond consume, pull stall, full-buffer backpressure, first permitted refill edge, identical payloads, divider-1 consecutive pulls, divider >1 preview, late data between preview and tick, registered `din_ready` timing, reset during TX states, and no TX capture on the final load handshake. The late-arrival case waits until the preceding delay hold has completed, then checks an empty-buffer speculative pull, later TX acceptance, and consumption on the following tick. Load completion raises `run` on the same edge that `host_ack` falls; the engine observes `run` on the following edge.
 
 On 2026-12-25 the load bench rejected two scratch mutations of `host_load_ctrl.sv`: an illegal post-run write strobe, and premature withdrawal of the final acknowledge while the synchronized request remained high. Both failed protocol checks rather than a timeout. The repository RTL was not modified.
 
-Helper tests in `test/test_host_helpers.py` and `test/host_interface/test_directed_helpers.py` cover the pin-level driver, monitor, and scoreboard. `test/host_smoke/` is an isolated cocotb fixture for those helpers. The H3B directed suite in `test/host_interface/` now runs against the integrated shell. D09 is preserved and deferred to H4.
+Helper tests in `test/test_host_helpers.py` and `test/host_interface/test_directed_helpers.py` cover the pin-level driver, monitor, and scoreboard. `test/host_smoke/` is an isolated cocotb fixture for those helpers. The H4 directed suite in `test/host_interface/` runs against the integrated shell, including D09.
 
-Shell-level UART transmit and receive-readback coverage is temporarily deferred. `tb/pio_sm_tb.sv` and `tb/pio_trace_tb.sv` continue to check UART frames, `pull`, `push`, and `rx_read` on the standalone engine.
+Shell-level UART transmit is locally verified. Receive-readback remains deferred to H5. `tb/pio_sm_tb.sv` and `tb/pio_trace_tb.sv` continue to check UART frames, `pull`, `push`, and `rx_read` on the standalone engine.
 
 ## Last verified
 
 | | |
 | --- | --- |
 | Date | 2026-12-26 |
-| Command | `make verify`; `make lint-host-cdc`; `make lint-host-load`; `make sim-host-cdc`; `make sim-host-load`; default cocotb; H3B directed host-interface tests |
-| Lint | Verilator 5.052, `-Wall`, clean (`uart_tx`, `pio_sm`, H3B shell, `host_cdc`, `host_load_ctrl`) |
+| Command | `make verify`; `make lint-host-cdc`; `make lint-host-load`; `make lint-host-tx`; `make sim-host-cdc`; `make sim-host-load`; `make sim-host-tx`; default cocotb; H4 directed host-interface tests |
+| Lint | Verilator 5.052, `-Wall`, clean (`uart_tx`, `pio_sm`, H4 shell, `host_cdc`, `host_load_ctrl`, `host_tx_ctrl`) |
 | `uart_tx_tb` (100 MHz, `CLKS_PER_BIT=868`) | `TEST PASSED`, 34 frames, 0 errors, 8680 clocks/frame, `$finish` at 3 ms |
-| `tt_um_tb` | `TEST PASSED`, 3380 checks, 0 errors; H3B load, execute, reload, word 31, pin-4 isolation and pin sampling |
+| `tt_um_tb` | `TEST PASSED`, 7642 checks, 0 errors; H4 load, execute, TX accept, UART frames, backpressure, reset/reload, word 31, pin-4 isolation and pin sampling |
 | `pio_sm_tb` (50 MHz, divider 434) | `TEST PASSED`, 11 standalone engine frames |
 | `pio_trace_tb` | `TEST PASSED`, 4465 model/RTL clocks |
 | Python model | seven directed bytes and three consecutive frames; reset image matched; seven unit tests passed |
-| Local cocotb RTL | Verilator 5.052, Python 3.13, cocotb 2.0.1: 6 H3B shell tests passed; results XML checked |
-| H3B directed host-interface | 9 passing tests: D01, D02, D05, D06, D07, D08, D10, D11, D12. D09 deferred to H4 |
+| Local cocotb RTL | Verilator 5.052, Python 3.13, cocotb 2.0.1: 8 H4 shell tests passed |
+| H4 directed host-interface | 10 passing tests: D01, D02, D05, D06, D07, D08, D09, D10, D11, D12 |
 | `host_cdc_tb` | `TEST PASSED`, 158 checks, 0 errors |
 | `host_load_ctrl_tb` | `TEST PASSED`, 1714 checks, 0 errors; 66 strobes, 66 storage operations, 66 completed handshakes |
-| Host helper / directed helper / smoke | 35, 6, and 1 passing tests |
-| GDS / Precheck / GLS | **not yet verified** for the H3B working tree. `754b74d` passed those jobs on 2026-12-17 |
+| `host_tx_ctrl_tb` | `TEST PASSED`, 185 checks, 0 errors |
+| Host helper / directed helper / smoke | 35, 6, and 1 passing tests from the H3B checkpoint; not rerun for H4 |
+| Icarus cocotb | not run; `iverilog` is not installed on this machine |
+| GDS / Precheck / GLS | **not yet verified** for the H4 working tree. `754b74d` passed those jobs on 2026-12-17. H4 GDS, timing closure, CDC sign-off and GLS remain pending |

@@ -1,10 +1,10 @@
 `timescale 1ns/1ps
 
 // tt_um_tb.sv
-// H3B shell bench. Loads programs through the four-phase host pins and
-// checks observable protocol-pin execution. Runtime TX and RX handshake
-// coverage is deferred to H4 and H5. UART and receive engine behavior
-// remains in the standalone pio_sm benches.
+// H4 shell bench. Loads programs through the four-phase host pins,
+// checks observable protocol-pin execution, and checks TX acceptance
+// plus UART frames on uio[2]. RX handshake coverage remains deferred
+// to H5. Receive engine behavior remains in the standalone pio_sm benches.
 
 module tt_um_tb;
 
@@ -131,6 +131,39 @@ module tt_um_tb;
         end
     endtask
 
+    task automatic tx_byte(input logic [7:0] data);
+        ui_in = data;
+        #(3);
+        uio_in[0] = 1'b1;
+        wait_ack(1'b1);
+        wait_clks(1);
+        uio_in[0] = 1'b0;
+        wait_ack(1'b0);
+        #(3);
+    endtask
+
+    task automatic check_uart_frame(input logic [7:0] data, input int unsigned divider);
+        logic [9:0] exp_frame;
+        int unsigned guard;
+        exp_frame = {1'b1, data, 1'b0};
+        guard = 0;
+        while (!((uio_oe[2] === 1'b1) && (uio_out[2] === 1'b0))) begin
+            @(negedge clk);
+            check_host_contract("uart-wait");
+            guard++;
+            if (guard > (20 * divider)) $fatal(1, "UART start missing for 0x%02h", data);
+        end
+        for (int bit_i = 0; bit_i < 10; bit_i++) begin
+            for (int c = 0; c < divider; c++) begin
+                if ((bit_i != 0) || (c != 0)) @(negedge clk);
+                check(uio_oe[2] === 1'b1, "UART pin driven");
+                check(uio_out[2] === exp_frame[bit_i],
+                      $sformatf("UART 0x%02h bit %0d clk %0d", data, bit_i, c));
+                check_host_contract("uart");
+            end
+        end
+    endtask
+
     task automatic wait_protocol_drive(input int unsigned timeout_clks);
         int unsigned guard;
         guard = 0;
@@ -192,7 +225,7 @@ module tt_um_tb;
         uio_in = 8'h00;
 
         $display("==============================================");
-        $display(" tt shell H3B host load");
+        $display(" tt shell H4 host load and TX");
         $display("==============================================");
 
         apply_reset();
@@ -233,15 +266,20 @@ module tt_um_tb;
             end
         end
 
-        // Held post-load request must not be acknowledged as TX or reload.
+        // A post-load request is a TX accept. The blink program does not
+        // pull, so the byte remains buffered and cannot reload instruction
+        // memory. Handshake completion must not disturb protocol execution.
         ui_in = 8'hff;
         #(3);
         uio_in[0] = 1'b1;
-        wait_clks(12);
-        check(uio_out[1] == 1'b0, "post-load request is not acknowledged");
-        check(uio_oe[5:2] == 4'hf, "execution continues after post-load request");
-        uio_in[0] = 1'b0;
+        wait_ack(1'b1);
+        check(uio_oe[5:2] == 4'hf, "execution continues after TX accept");
         wait_clks(4);
+        check(uio_out[1] == 1'b1, "TX acknowledge held while request held");
+        uio_in[0] = 1'b0;
+        wait_ack(1'b0);
+        wait_clks(4);
+        check(uio_oe[5:2] == 4'hf, "TX handshake did not reload the program");
 
         // Reset clears the program. Reload restores execution.
         apply_reset();
@@ -295,6 +333,110 @@ module tt_um_tb;
         check(uio_oe[2] == 1'b1, "sampled pin 1 releases wait and drives pin 0");
         check(uio_out[2] == 1'b1, "pin 0 driven high after sample");
         check_host_contract("sample");
+
+        // UART TX on protocol pin 0 / uio[2]. Divider 8 keeps the bench short
+        // while still checking start, data, stop and consecutive payloads.
+        apply_reset();
+        release_and_startup();
+        begin
+            logic [7:0] uart_image [0:NBYTES-1];
+            uart_image[0] = 8'h08;
+            uart_image[1] = 8'h00;
+            uart_image[2] = 8'h21; uart_image[3] = 8'h20; // set pindirs, 1
+            uart_image[4] = 8'h00; uart_image[5] = 8'h60; // pull
+            uart_image[6] = 8'h00; uart_image[7] = 8'h20; // set pins, 0
+            uart_image[8] = 8'h47; uart_image[9] = 8'h20; // set x, 7
+            uart_image[10] = 8'h00; uart_image[11] = 8'h40; // out
+            uart_image[12] = 8'h44; uart_image[13] = 8'h00; // jmp x--, 4
+            uart_image[14] = 8'h01; uart_image[15] = 8'h20; // set pins, 1
+            uart_image[16] = 8'h01; uart_image[17] = 8'h00; // jmp 1
+            for (int i = 18; i < NBYTES; i++) uart_image[i] = 8'h00;
+            load_image(uart_image);
+        end
+        wait_protocol_drive(40);
+        check(uio_out[2] == 1'b1, "UART idle high before first payload");
+        tx_byte(8'hA5);
+        check_uart_frame(8'hA5, 8);
+        tx_byte(8'hA5);
+        check_uart_frame(8'hA5, 8);
+        // Held request produces exactly one accept and one frame.
+        ui_in = 8'h3C;
+        #(3);
+        uio_in[0] = 1'b1;
+        wait_ack(1'b1);
+        check(uio_out[1] == 1'b1, "held TX request keeps acknowledge high");
+        check_uart_frame(8'h3C, 8);
+        wait_clks(16);
+        check(uio_out[1] == 1'b1, "acknowledge remains high while request held");
+        check(uio_out[2] == 1'b1, "held request did not start a second frame");
+        uio_in[0] = 1'b0;
+        wait_ack(1'b0);
+        // Reset mid-frame, reload, recover.
+        tx_byte(8'h96);
+        begin
+            int unsigned guard;
+            guard = 0;
+            while (uio_out[2] !== 1'b0) begin
+                @(negedge clk);
+                guard++;
+                if (guard > 80) $fatal(1, "UART start missing before reset");
+            end
+        end
+        apply_reset();
+        release_and_startup();
+        begin
+            logic [7:0] uart_image [0:NBYTES-1];
+            uart_image[0] = 8'h08;
+            uart_image[1] = 8'h00;
+            uart_image[2] = 8'h21; uart_image[3] = 8'h20;
+            uart_image[4] = 8'h00; uart_image[5] = 8'h60;
+            uart_image[6] = 8'h00; uart_image[7] = 8'h20;
+            uart_image[8] = 8'h47; uart_image[9] = 8'h20;
+            uart_image[10] = 8'h00; uart_image[11] = 8'h40;
+            uart_image[12] = 8'h44; uart_image[13] = 8'h00;
+            uart_image[14] = 8'h01; uart_image[15] = 8'h20;
+            uart_image[16] = 8'h01; uart_image[17] = 8'h00;
+            for (int i = 18; i < NBYTES; i++) uart_image[i] = 8'h00;
+            load_image(uart_image);
+        end
+        wait_protocol_drive(40);
+        tx_byte(8'h5A);
+        check_uart_frame(8'h5A, 8);
+
+        // Backpressure while pull is delayed: a second request is not
+        // acknowledged until the buffered byte is consumed.
+        apply_reset();
+        release_and_startup();
+        begin
+            logic [7:0] hold_image [0:NBYTES-1];
+            hold_image[0] = 8'h04;
+            hold_image[1] = 8'h00;
+            hold_image[2] = 8'h21; hold_image[3] = 8'h20; // set pindirs, 1
+            hold_image[4] = 8'h01; hold_image[5] = 8'h34; // set pins, 1 [20]
+            hold_image[6] = 8'h00; hold_image[7] = 8'h60; // pull
+            hold_image[8] = 8'h02; hold_image[9] = 8'h00; // jmp 2
+            for (int i = 10; i < NBYTES; i++) hold_image[i] = 8'h00;
+            load_image(hold_image);
+        end
+        wait_protocol_drive(40);
+        tx_byte(8'h11);
+        ui_in = 8'h22;
+        #(3);
+        uio_in[0] = 1'b1;
+        wait_clks(6);
+        check(uio_out[1] == 1'b0, "second TX request withheld while buffer full");
+        begin
+            int unsigned guard;
+            guard = 0;
+            while (uio_out[1] !== 1'b1) begin
+                @(negedge clk);
+                guard++;
+                if (guard > 120) $fatal(1, "refill acknowledge timeout");
+            end
+        end
+        check(uio_out[1] == 1'b1, "refill acknowledged after consume");
+        uio_in[0] = 1'b0;
+        wait_ack(1'b0);
 
         $display(" checks: %0d", checks);
         $display(" errors: %0d", errors);

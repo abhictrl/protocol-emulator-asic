@@ -17,6 +17,7 @@ module pio_sm_tb;
     logic [7:0] din;
     logic       din_valid;
     logic       din_ready;
+    logic       din_consume;
     logic [4:0] pins;
     logic [4:0] pindirs;
     logic [7:0] isr;
@@ -41,6 +42,7 @@ module pio_sm_tb;
         .pin_in   (5'b0),
         .rx_read  (1'b0),
         .din_ready(din_ready),
+        .din_consume(din_consume),
         .pins     (pins),
         .pindirs  (pindirs),
         .isr      (isr),
@@ -49,7 +51,7 @@ module pio_sm_tb;
         .load_complete(load_complete)
     );
 
-    wire _unused_load_complete = load_complete;
+    wire _unused_load_complete = &{load_complete, din_consume};
 
     // 50 MHz. Nonblocking so Verilator 5.032 -Wall does not fail on BLKSEQ.
     initial clk = 1'b0;

@@ -1,10 +1,7 @@
-"""Directed reset and program-load tests for the H3B host-interface shell.
+"""Directed reset, program-load and TX tests for the H4 host-interface shell.
 
 These tests target docs/HOST_INTERFACE_SPEC.md through the Tiny Tapeout
 pins. They do not replace the default regression.
-
-D09 requires runtime TX buffering and is deferred to H4. The H3B
-Makefile selects every other test in this module.
 
 Properties that cannot be proved from external pins alone are marked in
 the test docstrings.
@@ -349,8 +346,8 @@ async def d11_internal_pin4_isolated(dut):
 
 
 @cocotb.test()
-async def d12_post_load_request_ignored(dut):
-    """After execution starts, a request is not acknowledged as TX or reload."""
+async def d12_post_load_tx_accept_no_reload(dut):
+    """After execution starts, a request is a TX accept and does not reload."""
     harness = Harness(dut, seed=212)
     try:
         await harness.start()
@@ -358,15 +355,11 @@ async def d12_post_load_request_ignored(dut):
         harness.board.expect_load(image)
         await harness.driver.load_image(image)
         await wait_pin2_drive(dut, 40)
-        harness.finalize()
-        await harness.stop()
-        dut.ui_in.value = 0xFF
-        dut.uio_in.value = int(dut.uio_in.value) | (1 << REQ_BIT)
-        await ClockCycles(dut.clk, 12)
-        assert int(dut.uio_out.value) & (1 << ACK_BIT) == 0, harness.snapshot()
+        harness.board.expect_tx([0xFF])
+        await harness.driver.tx_byte(0xFF)
         assert int(dut.uio_oe.value) & 0x3C == 0x3C, harness.snapshot()
         assert int(dut.uio_out.value) & (1 << RX_VALID_BIT) == 0, harness.snapshot()
         assert int(dut.uo_out.value) == 0, harness.snapshot()
-        dut.uio_in.value = int(dut.uio_in.value) & ~(1 << REQ_BIT)
+        harness.finalize()
     finally:
-        await harness.monitor.stop()
+        await harness.stop()

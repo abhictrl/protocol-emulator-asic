@@ -1,12 +1,12 @@
 # SPDX-FileCopyrightText: © 2026 Abhishek Rana
 # SPDX-License-Identifier: Apache-2.0
 
-"""Default Tiny Tapeout cocotb regression for the H3B shell.
+"""Default Tiny Tapeout cocotb regression for the H4 shell.
 
 These tests use only external pins so they remain usable for later
-gate-level simulation. Runtime UART TX and receive-readback coverage is
-preserved in test_legacy_runtime.py and deferred to H4 and H5.
-Standalone pio_sm benches continue to check those engine behaviors.
+gate-level simulation. Receive-readback coverage is preserved in
+test_legacy_runtime.py and deferred to H5. Standalone pio_sm benches
+continue to check engine UART and receive behaviors.
 """
 
 from __future__ import annotations
@@ -21,10 +21,12 @@ from cocotb.triggers import ClockCycles, FallingEdge
 TEST_DIR = Path(__file__).resolve().parent
 ROOT = TEST_DIR.parent
 sys.path.insert(0, str(TEST_DIR))
+sys.path.insert(0, str(TEST_DIR / "host_interface"))
 sys.path.insert(0, str(ROOT / "sw"))
 
 from host_driver import CocotbPins, HostDriver, HostTiming  # noqa: E402
-from pio_model import assemble, load_stream  # noqa: E402
+from pio_model import ASM_PATH, assemble, load_stream  # noqa: E402
+from uart_checker import check_uart_trace  # noqa: E402
 
 CLK_NS = 20
 STARTUP_CLOCKS = 12
@@ -64,6 +66,9 @@ DELAY_SOURCE = (
     "set pins, 8 [2]\n"
     "jmp 31\n" + "jmp 0\n" * 27 + "set pindirs, 0\n"
 )
+
+UART_DIV_FAST = 8
+HOLD_PULL_SOURCE = "set pindirs, 1\nset pins, 1 [20]\npull\njmp 2\n"
 
 
 def snapshot(dut) -> str:
@@ -111,6 +116,22 @@ async def wait_protocol_drive(dut, timeout_clks: int) -> None:
         if int(dut.uio_oe.value) & 0x3C:
             return
     raise AssertionError("protocol pins were not driven; " + snapshot(dut))
+
+
+async def collect_uart_frame(dut, byte: int, divider: int) -> None:
+    samples: list[tuple[int, int]] = []
+    for _ in range(14 * divider):
+        await FallingEdge(dut.clk)
+        check_host_contract(dut)
+        level = (int(dut.uio_out.value) >> 2) & 1
+        oe = 1 if (int(dut.uio_oe.value) & 0x04) else 0
+        samples.append((level, oe))
+        if any(sample[0] == 0 and sample[1] == 1 for sample in samples):
+            start = next(i for i, sample in enumerate(samples) if sample[0] == 0 and sample[1] == 1)
+            if len(samples) - start >= 10 * divider:
+                check_uart_trace(samples, byte, divider)
+                return
+    raise AssertionError(f"UART frame 0x{byte:02x} did not complete on uio[2]; " + snapshot(dut))
 
 
 async def sample_protocol_pins(dut) -> tuple[int, int]:
@@ -313,16 +334,107 @@ async def test_pin4_isolation_and_sampling(dut):
 
 
 @cocotb.test()
-async def test_post_load_request_ignored(dut):
-    """A request after execution starts is not acknowledged as TX or reload."""
+async def test_post_load_tx_accept_no_reload(dut):
+    """A post-load request is a TX accept and does not reload the program."""
     await start_clock(dut)
     driver = await reset_and_startup(dut)
     await driver.load_image(image_from_source(BLINK_SOURCE, 2))
     await wait_protocol_drive(dut, 40)
-    dut.ui_in.value = 0xFF
-    dut.uio_in.value = int(dut.uio_in.value) | 0x01
-    await ClockCycles(dut.clk, 12)
-    assert int(dut.uio_out.value) & 0x02 == 0, snapshot(dut)
+    await driver.tx_byte(0xFF)
     assert int(dut.uio_oe.value) & 0x3C == 0x3C, snapshot(dut)
     check_host_contract(dut)
+
+
+@cocotb.test()
+async def test_uart_frames_and_backpressure(dut):
+    """Pin-only UART frames, identical payloads, held request and backpressure."""
+    await start_clock(dut)
+    driver = await reset_and_startup(dut)
+    await driver.load_image(load_stream(assemble(ASM_PATH.read_text()), UART_DIV_FAST))
+    await wait_protocol_drive(dut, 8 * UART_DIV_FAST)
+    idle_high = True
+    for _ in range(3 * UART_DIV_FAST):
+        await FallingEdge(dut.clk)
+        if ((int(dut.uio_out.value) >> 2) & 1) == 0:
+            idle_high = False
+            break
+    assert idle_high, "unsolicited UART start bit before first TX payload"
+    for payload in (0xA5, 0xA5, 0x3C):
+        tx_task = cocotb.start_soon(driver.tx_byte(payload))
+        await collect_uart_frame(dut, payload, UART_DIV_FAST)
+        await tx_task
+        for _ in range(2 * UART_DIV_FAST):
+            await FallingEdge(dut.clk)
+            assert ((int(dut.uio_out.value) >> 2) & 1) == 1, snapshot(dut)
+
+    dut.ui_in.value = 0x96
+    dut.uio_in.value = int(dut.uio_in.value) | 0x01
+    for _ in range(40):
+        await FallingEdge(dut.clk)
+        if int(dut.uio_out.value) & 0x02:
+            break
+    else:
+        raise AssertionError("held TX request was not acknowledged; " + snapshot(dut))
+    await collect_uart_frame(dut, 0x96, UART_DIV_FAST)
+    for _ in range(2 * UART_DIV_FAST):
+        await FallingEdge(dut.clk)
+        assert int(dut.uio_out.value) & 0x02, snapshot(dut)
+        assert ((int(dut.uio_out.value) >> 2) & 1) == 1, snapshot(dut)
     dut.uio_in.value = int(dut.uio_in.value) & ~0x01
+    for _ in range(40):
+        await FallingEdge(dut.clk)
+        if (int(dut.uio_out.value) & 0x02) == 0:
+            break
+    else:
+        raise AssertionError("TX acknowledge did not fall; " + snapshot(dut))
+
+    dut.rst_n.value = 0
+    await ClockCycles(dut.clk, 3)
+    driver = await reset_and_startup(dut)
+    await driver.load_image(image_from_source(HOLD_PULL_SOURCE, 4))
+    await wait_protocol_drive(dut, 40)
+    await driver.tx_byte(0x11)
+    dut.ui_in.value = 0x22
+    dut.uio_in.value = int(dut.uio_in.value) | 0x01
+    await ClockCycles(dut.clk, 6)
+    assert int(dut.uio_out.value) & 0x02 == 0, snapshot(dut)
+    for _ in range(120):
+        await FallingEdge(dut.clk)
+        if int(dut.uio_out.value) & 0x02:
+            break
+    else:
+        raise AssertionError("pending TX request was not accepted after consume; " + snapshot(dut))
+    dut.uio_in.value = int(dut.uio_in.value) & ~0x01
+
+
+@cocotb.test()
+async def test_uart_divider_434_and_reset_recovery(dut):
+    """Divider 434 frame timing, then reset during transmission and reload."""
+    await start_clock(dut)
+    driver = await reset_and_startup(dut)
+    image = load_stream(assemble(ASM_PATH.read_text()), 434)
+    image = bytearray(image)
+    image[-1] = 0xA5
+    await driver.load_image(bytes(image))
+    await wait_protocol_drive(dut, 4 * 434)
+    tx_task = cocotb.start_soon(driver.tx_byte(0x5A))
+    await collect_uart_frame(dut, 0x5A, 434)
+    await tx_task
+
+    tx_task = cocotb.start_soon(driver.tx_byte(0x96))
+    for _ in range(6 * 434):
+        await FallingEdge(dut.clk)
+        if ((int(dut.uio_out.value) >> 2) & 1) == 0:
+            break
+    else:
+        raise AssertionError("start bit missing before mid-frame reset; " + snapshot(dut))
+    dut.rst_n.value = 0
+    await ClockCycles(dut.clk, 3)
+    tx_task.cancel()
+    driver = await reset_and_startup(dut)
+    await driver.load_image(load_stream(assemble(ASM_PATH.read_text()), 434))
+    await wait_protocol_drive(dut, 4 * 434)
+    tx_task = cocotb.start_soon(driver.tx_byte(0x3C))
+    await collect_uart_frame(dut, 0x3C, 434)
+    await tx_task
+    check_host_contract(dut)

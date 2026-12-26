@@ -39,20 +39,20 @@ The shell loads and runs the UART transmit program. SPI and I2C programs are not
 
 ## Host-interface redesign
 
-The selected host-interface replacement is specified in [HOST_INTERFACE_SPEC.md](HOST_INTERFACE_SPEC.md). H3B integrates program loading into the Tiny Tapeout shell. TX buffering, the RX handshake, and the four-bit internal pin migration remain later steps.
+The selected host-interface replacement is specified in [HOST_INTERFACE_SPEC.md](HOST_INTERFACE_SPEC.md). H4 integrates program loading and one-byte TX buffering into the Tiny Tapeout shell. The RX handshake and the four-bit internal pin migration remain later steps.
 
 | Step | Status | Evidence |
 | --- | --- | --- |
 | H3A — Load controller | simulated, standalone | [src/host_load_ctrl.sv](../src/host_load_ctrl.sv), [tb/host_load_ctrl_tb.sv](../tb/host_load_ctrl_tb.sv) |
 | H3A.1 — Targeted verification corrections | simulated | `make sim-host-load`, 2026-12-25: 1714 checks, 0 errors; post-run strobe and premature-ack mutations detected |
 | H3B — Shell loading integration | simulated | `make verify` and H3B directed tests, 2026-12-26: shell load/execute/reload passed; D09 deferred to H4 |
-| H4 — TX buffering | not started | — |
+| H4 — TX buffering | simulated | `make verify`, `make sim-host-tx`, default cocotb and H4 directed tests, 2026-12-26: TX accept, UART frames, D09 and D12 passed |
 | H5 — RX handshake | not started | — |
 | H6 — Complete interface and pin migration | not started | — |
 | H7 — Extended verification | not started | — |
 | H8 — Physical implementation and sign-off | not started | Current working tree has no new GDS result |
 
-Host reset and CDC (`host_cdc`) remains independently simulated: `make sim-host-cdc`, 2026-12-26, 158 checks, 0 errors. The same module is now instantiated by the H3B shell.
+Host reset and CDC (`host_cdc`) remains independently simulated: `make sim-host-cdc`, 2026-12-26, 158 checks, 0 errors. The same module is now instantiated by the H4 shell.
 
 ## Execution plan to 18 January 2027
 
