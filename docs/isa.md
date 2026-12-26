@@ -2,7 +2,7 @@
 
 One state machine that bit-bangs pins. The shape follows the RP2040 PIO: a program counter, a scratch register, an output shift register, an input shift register, and a clock divider. It is not a CPU. SPI and I2C programs are not written yet.
 
-The UART transmit program below has passed in [src/pio_sm.sv](../src/pio_sm.sv) under [tb/pio_sm_tb.sv](../tb/pio_sm_tb.sv), and the shell in [src/tt_um_abhictrl_protocol_emulator.sv](../src/tt_um_abhictrl_protocol_emulator.sv) loads that same program through the host port ([tb/tt_um_tb.sv](../tb/tt_um_tb.sv)). Pin sampling, `wait`, `in`, `push` and host readback passed `make verify` on 2026-12-24. The assembler in [sw/pio_model.py](../sw/pio_model.py) matches the reset image and the directed frames.
+The UART transmit program below has passed in [src/pio_sm.sv](../src/pio_sm.sv) under [tb/pio_sm_tb.sv](../tb/pio_sm_tb.sv). The H3B shell in [src/tt_um_abhictrl_protocol_emulator.sv](../src/tt_um_abhictrl_protocol_emulator.sv) loads programs through the four-phase host port and can execute autonomous pin programs ([tb/tt_um_tb.sv](../tb/tt_um_tb.sv)). Integrated UART transmit through the shell is deferred until TX buffering. Pin sampling, `wait`, `in`, `push` and host readback remain covered by the standalone engine benches. The assembler in [sw/pio_model.py](../sw/pio_model.py) matches the reset image and the directed frames.
 
 ## Registers
 
@@ -17,7 +17,7 @@ The UART transmit program below has passed in [src/pio_sm.sv](../src/pio_sm.sv) 
 | `rx_data` | 8 | Last byte accepted by `push` |
 | `clk_div` | 16 | System clocks per instruction tick. Must be at least 1 |
 
-Reset (`rst_n` low) clears `pc`, `x`, `osr`, `isr`, `pindirs`, delays, `rx_data`, the receive flag and the load counter, sets `pins` to `00001`, and restores the divider parameter (434). The shell clears instruction memory and releases every bidirectional pin. The standalone UART bench instead sets `LOAD_UART_IMAGE` to preload the program below.
+Reset (`rst_n` low) clears `pc`, `x`, `osr`, `isr`, `pindirs`, delays, `rx_data`, the receive flag and the load counter, sets `pins` to `00001`, and restores the divider parameter (434). The shell uses a shared internal reset, clears instruction memory, releases protocol pins 0–3, and drives `uio_oe = 8'h42`. The standalone UART bench instead sets `LOAD_UART_IMAGE` to preload the program below.
 
 ## Tick
 
@@ -111,22 +111,25 @@ Write one instruction per line, labels on their own lines (`loop:`), and comment
 
 ## Host contract
 
-`rst_n` low clears the shell's 32 instruction words. Hold `run` low until all bytes are loaded; there is no hardware interlock on partial images.
+This section describes the current H3B shell. TX buffering is H4. The RX handshake is H5. Full four-bit internal pin migration is H6.
+
+`rst_n` low clears the shell's 32 instruction words. There is no external `run` pin. Execution starts only after 66 load handshakes have completed.
 
 | Pin | Role |
 | --- | --- |
-| `ui_in[7:0]` | Load byte while `run` is low; `pull` data while `run` is high |
-| `uio[0]` | Write strobe while `run` is low; `din_valid` while `run` is high. Never driven |
-| `uio[1]` | `run`. Never driven |
-| `uio[6:2]` | Protocol pins 0..4. `uio_out[6:2]` follows `pins`; `uio_oe[6:2]` follows `pindirs` |
-| `uio[7]` | `rx_read` while `run` is high. Never driven |
-| `uo_out[7:0]` | `{3'b0, pins}` while no received byte is pending; `rx_data` while a `push` is waiting for `rx_read` |
+| `ui_in[7:0]` | Bundled program-load data |
+| `uio[0]` | Asynchronous load request. Never driven |
+| `uio[1]` | Registered load acknowledge |
+| `uio[5:2]` | Protocol pins 3..0. `uio_out[5:2]` follows `pins[3:0]`; `uio_oe[5:2]` follows `pindirs[3:0]` |
+| `uio[6]` | Reserved RX valid. Driven zero |
+| `uio[7]` | Asynchronous RX acknowledge. Never driven |
+| `uo_out[7:0]` | Reserved RX data. Driven zero |
 
-On the Tiny Tapeout shell, `run` is `uio_in[1]`. While `run` is low, `ui_in[7:0]` is a write byte and a one-clock pulse on `uio_in[0]` accepts it. The stream is little-endian:
+Reset drives `uio_oe = 8'h42`. Protocol output enables stay low during reset and loading. The stream is little-endian:
 
-1. Two bytes of `clk_div` (low byte first). For this UART program, `8'hB2`, then `8'h01` (434).
+1. Two bytes of `clk_div` (low byte first). For the UART program, `8'hB2`, then `8'h01` (434).
 2. 64 bytes of instructions, low byte of word 0 first, through word 31.
 
-That is 66 bytes. Further strobes are ignored until the next reset. Writes are ignored while `run` is high.
+That is 66 bytes. Each byte uses one four-phase handshake. A held request stores the byte once. After the 66th handshake completes, further requests are not accepted as loads and are not acknowledged as TX transactions. Reload requires reset.
 
-While `run` is high, `ui_in[7:0]` is the byte `pull` loads, and `uio_in[0]` is `pull`'s valid flag instead of a write strobe. Protocol inputs on `uio[6:2]` pass through a two-flop synchronizer. A driven protocol pin reads back its own output. Hold `uio[7]` high across a tick to consume a pushed byte. The shell does not expose `din_ready`. UART transmit remains visible on `uo_out[0]` until a receive program pushes a byte.
+Internal `pio_sm` `pins` and `pindirs` remain five bits. The fifth pin input is tied low. Internal pin 4 cannot influence a host handshake pin. Protocol inputs on `uio[5:2]` pass through a two-flop synchronizer that uses the shared internal reset. A driven protocol pin reads back its own output. The shell ties `din_valid` and `rx_read` inactive, so a `pull` stalls and a pushed byte is not presented on the host pins. UART transmit remains observable on the standalone engine benches.

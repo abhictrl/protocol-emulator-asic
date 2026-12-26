@@ -6,8 +6,8 @@ Design notes, diagrams, and verification evidence for the protocol emulator. The
 
 | Document | What it covers |
 | --- | --- |
-| [isa.md](isa.md) | Pin-engine instruction set, UART program, and current shell load |
-| [HOST_INTERFACE_SPEC.md](HOST_INTERFACE_SPEC.md) | Selected host-interface direction. Not a description of the current shell. |
+| [isa.md](isa.md) | Pin-engine instruction set, UART program, and H3B shell load |
+| [HOST_INTERFACE_SPEC.md](HOST_INTERFACE_SPEC.md) | Selected host-interface direction. H3B implements the load path; TX, RX, and four-bit pins remain later work. |
 | [DESIGN_DECISIONS.md](DESIGN_DECISIONS.md) | Host-interface design records and selected direction |
 | [verification.md](verification.md) | Benches, commands, and latest local evidence |
 | [milestones.md](milestones.md) | Milestone checklist, physical history, and host-interface roadmap |
@@ -18,7 +18,7 @@ Design notes, diagrams, and verification evidence for the protocol emulator. The
 
 ## Current implementation versus the audit
 
-The [context audit](context/PROJECT_STATUS.md) records the repository as it stood on 2026-12-24, including the pin-input engine and the then-current shell. Later work added standalone `host_cdc` and `host_load_ctrl` modules and their benches. Those modules are simulated and are not integrated into the Tiny Tapeout shell. The audit pages are preserved with their original date.
+The [context audit](context/PROJECT_STATUS.md) records the repository as it stood on 2026-12-24, including the pin-input engine and the then-current shell. Later work added `host_cdc` and `host_load_ctrl` and integrated them into the Tiny Tapeout shell for H3B program loading. TX buffering, the RX handshake, and four-bit internal pins remain unimplemented. The audit pages are preserved with their original date.
 
 ## Diagrams
 
@@ -37,5 +37,7 @@ make verify
 make sim-host-cdc
 make sim-host-load
 ```
+
+H3B shell loading is also checked by the default cocotb regression and by `(cd test/host_interface && make)`.
 
 If a command fails, leave the docs unchanged and report the failure. Work that has not been simulated is labeled **not yet verified**. Physical results are recorded by RTL revision. The current working tree has no new GDS, precheck, or gate-level result.

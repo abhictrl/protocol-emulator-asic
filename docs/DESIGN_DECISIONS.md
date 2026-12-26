@@ -2,7 +2,7 @@
 
 Status date: 2026-12-24. These records describe the **selected design direction** for the host-interface redesign. They are pending implementation and verification.
 
-They are not implementation claims, not measured results of the new interface, and not owner-approved signoff. The current working-tree baseline remains the uncommitted pin-input engine on commit `754b74d`. That baseline still uses load strobes, a `run` pin, unsynchronized host controls, no TX buffer, and five protocol pins.
+They are not owner-approved signoff. H3B integrates shared reset/CDC and four-phase program loading into the Tiny Tapeout shell. TX buffering, the RX handshake, and four-bit internal pins remain unimplemented. Historical baseline notes below still describe the earlier pin-input shell.
 
 H1A refined the H0 proposal using a working architectural direction. Existing architecture pages were not rewritten.
 
