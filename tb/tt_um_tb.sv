@@ -1,15 +1,16 @@
 `timescale 1ns/1ps
 
 // tt_um_tb.sv
-// Loads the UART program through the host port, then checks one 8-N-1 frame.
-// Reset clears the program: a later byte does not transmit until the host
-// loads the engine again.
+// H3B shell bench. Loads programs through the four-phase host pins and
+// checks observable protocol-pin execution. Runtime TX and RX handshake
+// coverage is deferred to H4 and H5. UART and receive engine behavior
+// remains in the standalone pio_sm benches.
 
 module tt_um_tb;
 
-    localparam int CLK_DIV      = 434;
-    localparam int BITS_PER_FRM = 10;
+    localparam int CLK_NS       = 20;
     localparam int NBYTES       = 66;
+    localparam int STARTUP_CLKS = 12;
 
     logic       clk;
     logic       rst_n;
@@ -21,9 +22,12 @@ module tt_um_tb;
     logic [7:0] uio_oe;
 
     int unsigned errors;
+    int unsigned checks;
 
-    // clk_div 434, then the UART program, low byte first. Words 7..31 are jmp 0.
-    logic [7:0] image [0:NBYTES-1];
+    logic [7:0] blink_image [0:NBYTES-1];
+    logic [7:0] word31_image [0:NBYTES-1];
+    logic [7:0] pin4_image [0:NBYTES-1];
+    logic [7:0] sample_image [0:NBYTES-1];
 
     tt_um_abhictrl_protocol_emulator dut (
         .ui_in  (ui_in),
@@ -37,23 +41,20 @@ module tt_um_tb;
     );
 
     initial clk = 1'b0;
-    always #10 clk <= ~clk;
+    always #(CLK_NS/2) clk <= ~clk;
 
     initial begin
         #(30ms);
         $fatal(1, "Watchdog timeout at %0t", $time);
     end
 
-    task automatic check_bit(
-        input logic  actual,
-        input logic  expected,
-        input string what
-    );
-        if (actual !== expected) begin
+    task automatic check(input logic cond, input string what);
+        checks++;
+        if (!cond) begin
             errors++;
-            if (errors <= 20) begin
-                $display("ERROR @%0t: %s got=%0b expected=%0b",
-                         $time, what, actual, expected);
+            if (errors <= 30) begin
+                $display("ERROR @%0t: %s uo=0x%02h uio_in=0x%02h uio_out=0x%02h uio_oe=0x%02h",
+                         $time, what, uo_out, uio_in, uio_out, uio_oe);
             end
             if (errors >= 50) begin
                 $fatal(1, "Too many errors");
@@ -61,149 +62,242 @@ module tt_um_tb;
         end
     endtask
 
-    task automatic write_byte(input logic [7:0] data);
-        ui_in     = data;
-        uio_in    = 8'h01; // strobe, run low
+    task automatic wait_clks(input int unsigned n);
+        repeat (n) @(negedge clk);
+    endtask
+
+    task automatic check_host_contract(input string tag);
+        check(uo_out == 8'h00, {tag, " uo_out reserved zero"});
+        check(uio_out[6] == 1'b0, {tag, " rx_valid remains zero"});
+        check(uio_oe[0] == 1'b0, {tag, " uio[0] never driven"});
+        check(uio_oe[7] == 1'b0, {tag, " uio[7] never driven"});
+        check(uio_oe[1] == 1'b1, {tag, " uio[1] driven"});
+        check(uio_oe[6] == 1'b1, {tag, " uio[6] driven"});
+    endtask
+
+    task automatic check_reset_outputs(input string tag);
+        check_host_contract(tag);
+        check(uio_oe == 8'h42, {tag, " reset uio_oe=8'h42"});
+        check(uio_out[1] == 1'b0, {tag, " acknowledge low in reset"});
+        check(uio_oe[5:2] == 4'b0, {tag, " protocol pins released in reset"});
+    endtask
+
+    task automatic apply_reset();
+        rst_n  = 1'b0;
+        ui_in  = 8'h00;
+        uio_in = 8'h00;
+        wait_clks(3);
+        check_reset_outputs("reset");
+    endtask
+
+    task automatic release_and_startup();
         @(negedge clk);
-        uio_in    = 8'h00;
-        @(negedge clk);
+        rst_n = 1'b1;
+        wait_clks(STARTUP_CLKS);
+        check_host_contract("startup");
+        check(uio_out[1] == 1'b0, "startup acknowledge remains low");
+        check(uio_oe[5:2] == 4'b0, "startup protocol pins remain released");
     endtask
 
-    task automatic load_image();
-        for (int i = 0; i < NBYTES; i++) begin
-            write_byte(image[i]);
-        end
-    endtask
-
-    // Called on the first start-bit sample. Returns on the last stop sample.
-    task automatic check_frame(input logic [7:0] data);
-        logic [9:0] exp_frame;
-        logic       exp_bit;
-        exp_frame = {1'b1, data, 1'b0};
-        for (int bit_i = 0; bit_i < BITS_PER_FRM; bit_i++) begin
-            exp_bit = exp_frame[bit_i];
-            for (int c = 0; c < CLK_DIV; c++) begin
-                if ((bit_i != 0) || (c != 0)) begin
-                    @(negedge clk);
-                end
-                check_bit(uo_out[0], exp_bit, "tx");
-                check_bit(uo_out[4:1] == 4'b0, 1'b1, "uo_out[4:1]");
-                check_bit(uo_out[7:5] == 3'b0, 1'b1, "uo_out[7:5]");
-                check_bit(uio_out[2], exp_bit, "uio tx");
-                check_bit(uio_out[7:3] == 5'b0 && uio_out[1:0] == 2'b0, 1'b1, "uio_out host");
-                check_bit(uio_oe == 8'h04, 1'b1, "uio_oe");
-                check_bit(uio_oe[1:0] == 2'b0 && uio_oe[7] == 1'b0, 1'b1, "host pins released");
-            end
-        end
-    endtask
-
-    task automatic send(input logic [7:0] data);
-        int guard;
-        ui_in  = data;
-        uio_in = 8'h03; // run and valid
-        guard  = 0;
-        do begin
+    task automatic wait_ack(input logic level);
+        int unsigned guard;
+        guard = 0;
+        while (uio_out[1] !== level) begin
             @(negedge clk);
             guard++;
-            if (guard > (6 * CLK_DIV)) begin
-                $fatal(1, "start bit missing for 0x%02h", data);
+            if (guard > 40) begin
+                $fatal(1, "load_ack timeout waiting for %0b", level);
             end
-        end while (uo_out[0] !== 1'b0);
-        uio_in = 8'h02; // keep running, drop valid
-        check_frame(data);
+        end
+    endtask
+
+    task automatic load_byte(input logic [7:0] data);
+        ui_in = data;
+        #(3);
+        uio_in[0] = 1'b1;
+        wait_ack(1'b1);
+        check(uio_oe[5:2] == 4'b0, "protocol enables stay low during load");
+        check_host_contract("load");
+        wait_clks(1);
+        check(uio_out[1] == 1'b1, "held request keeps acknowledge high");
+        uio_in[0] = 1'b0;
+        wait_ack(1'b0);
+        #(3);
+    endtask
+
+    task automatic load_image(input logic [7:0] image [0:NBYTES-1]);
+        for (int i = 0; i < NBYTES; i++) begin
+            load_byte(image[i]);
+        end
+    endtask
+
+    task automatic wait_protocol_drive(input int unsigned timeout_clks);
+        int unsigned guard;
+        guard = 0;
+        while (uio_oe[5:2] == 4'b0) begin
+            @(negedge clk);
+            guard++;
+            if (guard > timeout_clks) begin
+                $fatal(1, "protocol pins were not driven");
+            end
+        end
+    endtask
+
+    task automatic fill_blink(input logic [15:0] divider);
+        blink_image[0] = divider[7:0];
+        blink_image[1] = divider[15:8];
+        blink_image[2] = 8'h2f; blink_image[3] = 8'h20; // set pindirs, 15
+        blink_image[4] = 8'h01; blink_image[5] = 8'h20; // set pins, 1
+        blink_image[6] = 8'h02; blink_image[7] = 8'h20; // set pins, 2
+        blink_image[8] = 8'h04; blink_image[9] = 8'h20; // set pins, 4
+        blink_image[10] = 8'h08; blink_image[11] = 8'h20; // set pins, 8
+        blink_image[12] = 8'h01; blink_image[13] = 8'h00; // jmp 1
+        for (int i = 14; i < NBYTES; i++) blink_image[i] = 8'h00;
+    endtask
+
+    task automatic fill_word31(input logic [15:0] divider);
+        word31_image[0] = divider[7:0];
+        word31_image[1] = divider[15:8];
+        word31_image[2] = 8'h2f; word31_image[3] = 8'h20; // set pindirs, 15
+        word31_image[4] = 8'h1f; word31_image[5] = 8'h00; // jmp 31
+        for (int i = 6; i < 64; i++) word31_image[i] = 8'h00;
+        word31_image[64] = 8'h05; word31_image[65] = 8'h20; // set pins, 5
+    endtask
+
+    task automatic fill_pin4(input logic [15:0] divider);
+        pin4_image[0] = divider[7:0];
+        pin4_image[1] = divider[15:8];
+        pin4_image[2] = 8'h3f; pin4_image[3] = 8'h20; // set pindirs, 31
+        pin4_image[4] = 8'h10; pin4_image[5] = 8'h20; // set pins, 16
+        pin4_image[6] = 8'h01; pin4_image[7] = 8'h00; // jmp 1
+        for (int i = 8; i < NBYTES; i++) pin4_image[i] = 8'h00;
+    endtask
+
+    task automatic fill_sample(input logic [15:0] divider);
+        sample_image[0] = divider[7:0];
+        sample_image[1] = divider[15:8];
+        sample_image[2] = 8'h21; sample_image[3] = 8'hc0; // wait 1 pin 1
+        sample_image[4] = 8'h21; sample_image[5] = 8'h20; // set pindirs, 1
+        sample_image[6] = 8'h01; sample_image[7] = 8'h20; // set pins, 1
+        sample_image[8] = 8'h02; sample_image[9] = 8'h00; // jmp 2
+        for (int i = 10; i < NBYTES; i++) sample_image[i] = 8'h00;
     endtask
 
     initial begin
         errors = 0;
+        checks = 0;
         rst_n  = 1'b0;
         ena    = 1'b1;
         ui_in  = 8'h00;
         uio_in = 8'h00;
 
-        image[0] = 8'hB2;
-        image[1] = 8'h01;
-        image[2] = 8'h21; image[3] = 8'h20; // set pindirs, 1
-        image[4] = 8'h00; image[5] = 8'h60; // pull
-        image[6] = 8'h00; image[7] = 8'h20; // set pins, 0
-        image[8] = 8'h47; image[9] = 8'h20; // set x, 7
-        image[10] = 8'h00; image[11] = 8'h40; // out
-        image[12] = 8'h44; image[13] = 8'h00; // jmp x--, 4
-        image[14] = 8'h01; image[15] = 8'h20; // set pins, 1
-        image[16] = 8'h01; image[17] = 8'h00; // jmp 1
-        for (int i = 18; i < NBYTES; i++) begin
-            image[i] = 8'h00;
-        end
-
         $display("==============================================");
-        $display(" tt shell host load");
+        $display(" tt shell H3B host load");
         $display("==============================================");
 
-        repeat (4) @(negedge clk);
-        rst_n = 1'b1;
-        repeat (2) @(negedge clk);
-        check_bit(uo_out[0], 1'b1, "reset idle");
+        apply_reset();
+        release_and_startup();
 
-        load_image();
-        send(8'hA5);
-        @(negedge clk);
-        check_bit(uo_out[0], 1'b1, "after frame");
+        // Incomplete image: 65 bytes must not start execution.
+        fill_blink(16'd2);
+        for (int i = 0; i < 65; i++) load_byte(blink_image[i]);
+        wait_clks(20);
+        check(uio_oe[5:2] == 4'b0, "65 bytes do not start execution");
+        check_host_contract("incomplete");
 
-        // Reset drops the program. A byte must not leave the idle line.
-        rst_n = 1'b0;
-        @(negedge clk);
-        rst_n  = 1'b1;
-        uio_in = 8'h00;
-        ui_in  = 8'h00;
-        repeat (4) @(negedge clk);
-        ui_in  = 8'h55;
-        uio_in = 8'h03;
-        repeat (2 * CLK_DIV) @(negedge clk);
-        check_bit(uo_out[0], 1'b1, "no transmit before reload");
+        apply_reset();
+        release_and_startup();
+        load_image(blink_image);
+        wait_protocol_drive(40);
+        check(uio_oe[5:2] == 4'hf, "blink program drives protocol pins 0-3");
+        check_host_contract("execute");
 
-        uio_in = 8'h00;
-        load_image();
-        send(8'h55);
-        @(negedge clk);
-        check_bit(uo_out[0], 1'b1, "after reload frame");
-
-        // Receive path: sample pin 1, push the byte, then host-read it.
-        rst_n = 1'b0;
-        @(negedge clk);
-        rst_n  = 1'b1;
-        uio_in = 8'h00;
-        ui_in  = 8'h00;
-        repeat (4) @(negedge clk);
-        write_byte(8'h05); // divider 5
-        write_byte(8'h00);
-        write_byte(8'h47); write_byte(8'h20); // set x, 7
-        write_byte(8'h01); write_byte(8'h80); // in pin 1
-        write_byte(8'h41); write_byte(8'h00); // jmp x--, 1
-        write_byte(8'h00); write_byte(8'ha0); // push
-        write_byte(8'h04); write_byte(8'h00); // jmp 4
-        for (int i = 12; i < 64; i++) begin
-            write_byte(8'h00);
-        end
-        uio_in = 8'h08; // pin 1 high before run so the synchronizer settles
-        repeat (4) @(negedge clk);
-        uio_in = 8'h0a; // run, pin 1 high on uio[3]
         begin
-            int guard;
+            logic [3:0] seen;
+            int unsigned guard;
+            seen = 4'b0;
             guard = 0;
-            do begin
+            while (seen != 4'b1111) begin
                 @(negedge clk);
+                check_host_contract("blink");
+                check(uio_oe[5:2] == 4'hf, "blink keeps protocol pins driven");
+                case (uio_out[5:2])
+                    4'h1: seen[0] = 1'b1;
+                    4'h2: seen[1] = 1'b1;
+                    4'h4: seen[2] = 1'b1;
+                    4'h8: seen[3] = 1'b1;
+                    default: ;
+                endcase
                 guard++;
-                if (guard > 200) begin
-                    $fatal(1, "push did not present a received byte");
-                end
-            end while (uo_out !== 8'hff);
+                if (guard > 80) $fatal(1, "blink pattern timeout seen=0x%0h", seen);
+            end
         end
-        check_bit(uio_oe[1:0] == 2'b0 && uio_oe[7] == 1'b0, 1'b1, "rx host pins");
-        uio_in = 8'h8a; // rx_read
-        repeat (12) @(negedge clk);
-        uio_in = 8'h0a;
-        @(negedge clk);
-        check_bit(uo_out == 8'h01, 1'b1, "rx_read returns the pin view");
 
+        // Held post-load request must not be acknowledged as TX or reload.
+        ui_in = 8'hff;
+        #(3);
+        uio_in[0] = 1'b1;
+        wait_clks(12);
+        check(uio_out[1] == 1'b0, "post-load request is not acknowledged");
+        check(uio_oe[5:2] == 4'hf, "execution continues after post-load request");
+        uio_in[0] = 1'b0;
+        wait_clks(4);
+
+        // Reset clears the program. Reload restores execution.
+        apply_reset();
+        wait_clks(4);
+        check(uio_oe[5:2] == 4'b0, "reset releases protocol pins");
+        release_and_startup();
+        wait_clks(8);
+        check(uio_oe[5:2] == 4'b0, "no execution before reload");
+        load_image(blink_image);
+        wait_protocol_drive(40);
+        check(uio_oe[5:2] == 4'hf, "reload restores protocol drive");
+
+        // Word 31 must execute, proving both instruction bytes loaded.
+        apply_reset();
+        release_and_startup();
+        fill_word31(16'd2);
+        load_image(word31_image);
+        begin
+            int unsigned guard;
+            guard = 0;
+            while (!((uio_oe[5:2] == 4'hf) && (uio_out[5:2] == 4'h5))) begin
+                @(negedge clk);
+                check_host_contract("word31");
+                guard++;
+                if (guard > 80) $fatal(1, "word 31 timeout");
+            end
+        end
+        check(uio_out[5:2] == 4'h5, "word 31 produced pins=5");
+
+        // Internal pin 4 must not affect uio[6].
+        apply_reset();
+        release_and_startup();
+        fill_pin4(16'd2);
+        load_image(pin4_image);
+        wait_protocol_drive(40);
+        wait_clks(8);
+        check(uio_oe[5:2] == 4'hf, "pin-4 program still drives protocol pins 0-3");
+        check(uio_out[6] == 1'b0, "uio[6] remains inactive RX valid");
+        check(uio_oe[6] == 1'b1, "uio[6] remains an RX-valid output");
+        check_host_contract("pin4");
+
+        // Synchronized protocol sampling: wait until pin 1 is high.
+        apply_reset();
+        release_and_startup();
+        fill_sample(16'd2);
+        load_image(sample_image);
+        wait_clks(16);
+        check(uio_oe[2] == 1'b0, "wait holds while pin 1 is low");
+        uio_in[3] = 1'b1; // protocol pin 1 on uio[3]
+        wait_protocol_drive(40);
+        check(uio_oe[2] == 1'b1, "sampled pin 1 releases wait and drives pin 0");
+        check(uio_out[2] == 1'b1, "pin 0 driven high after sample");
+        check_host_contract("sample");
+
+        $display(" checks: %0d", checks);
+        $display(" errors: %0d", errors);
         if (errors == 0) begin
             $display(" TEST PASSED");
             $finish;

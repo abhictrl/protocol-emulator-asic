@@ -1,9 +1,10 @@
-"""Directed reset and program-load tests for the future host interface.
+"""Directed reset and program-load tests for the H3B host-interface shell.
 
-These tests target docs/HOST_INTERFACE_SPEC.md. They do not replace the
-default regression. The current ASIC RTL still implements the old pin
-contract, so failures against that shell are expected until the new RTL
-exists.
+These tests target docs/HOST_INTERFACE_SPEC.md through the Tiny Tapeout
+pins. They do not replace the default regression.
+
+D09 requires runtime TX buffering and is deferred to H4. The H3B
+Makefile selects every other test in this module.
 
 Properties that cannot be proved from external pins alone are marked in
 the test docstrings.
@@ -58,6 +59,19 @@ def word31_image(divider: int = 2) -> bytes:
     if len(words) != 32 or words[31] != 0x2005:
         raise AssertionError(f"word 31 image is wrong: len={len(words)} w31=0x{words[31]:04x}")
     return load_stream(words, divider)
+
+
+def pin4_source() -> str:
+    return "set pindirs, 31\nset pins, 16\njmp 1\n"
+
+
+def pin4_image(divider: int = 2) -> bytes:
+    return load_stream(assemble(pin4_source()), divider)
+
+
+def blink_image(divider: int = 2) -> bytes:
+    source = "set pindirs, 15\nset pins, 1\nset pins, 2\nset pins, 4\nset pins, 8\njmp 1\n"
+    return load_stream(assemble(source), divider)
 
 
 class Harness:
@@ -312,3 +326,47 @@ async def d10_final_instruction_memory_word(dut):
         harness.finalize()
     finally:
         await harness.stop()
+
+
+@cocotb.test()
+async def d11_internal_pin4_isolated(dut):
+    """Enabling internal pin 4 must leave uio[6] as inactive RX valid."""
+    harness = Harness(dut, seed=211)
+    try:
+        await harness.start()
+        image = pin4_image(2)
+        harness.board.expect_load(image)
+        await harness.driver.load_image(image)
+        await wait_pin2_drive(dut, 40)
+        await ClockCycles(dut.clk, 8)
+        assert int(dut.uio_oe.value) & 0x3C == 0x3C, harness.snapshot()
+        assert int(dut.uio_oe.value) & (1 << RX_VALID_BIT), harness.snapshot()
+        assert int(dut.uio_out.value) & (1 << RX_VALID_BIT) == 0, harness.snapshot()
+        assert int(dut.uio_oe.value) & 0x81 == 0, harness.snapshot()
+        harness.finalize()
+    finally:
+        await harness.stop()
+
+
+@cocotb.test()
+async def d12_post_load_request_ignored(dut):
+    """After execution starts, a request is not acknowledged as TX or reload."""
+    harness = Harness(dut, seed=212)
+    try:
+        await harness.start()
+        image = blink_image(2)
+        harness.board.expect_load(image)
+        await harness.driver.load_image(image)
+        await wait_pin2_drive(dut, 40)
+        harness.finalize()
+        await harness.stop()
+        dut.ui_in.value = 0xFF
+        dut.uio_in.value = int(dut.uio_in.value) | (1 << REQ_BIT)
+        await ClockCycles(dut.clk, 12)
+        assert int(dut.uio_out.value) & (1 << ACK_BIT) == 0, harness.snapshot()
+        assert int(dut.uio_oe.value) & 0x3C == 0x3C, harness.snapshot()
+        assert int(dut.uio_out.value) & (1 << RX_VALID_BIT) == 0, harness.snapshot()
+        assert int(dut.uo_out.value) == 0, harness.snapshot()
+        dut.uio_in.value = int(dut.uio_in.value) & ~(1 << REQ_BIT)
+    finally:
+        await harness.monitor.stop()

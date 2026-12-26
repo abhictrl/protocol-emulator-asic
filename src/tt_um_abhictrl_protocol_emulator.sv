@@ -3,16 +3,24 @@
 // tt_um_abhictrl_protocol_emulator.sv
 // Tiny Tapeout CMOS5L 8x4 shell around the pin state machine.
 //
-// Clock: 50 MHz. The UART program loads a divider of 434.
+// H3B integrates the verified host_cdc and host_load_ctrl path.
+// LOAD_UART_IMAGE remains disabled. TX buffering is H4. RX handshake is H5.
+// Internal pio_sm pins remain five bits until H6. Only protocol pins 0-3
+// are bonded. Internal pin 4 cannot drive a host handshake pin.
 //
-// While uio_in[1] (run) is low, ui_in is a write byte and a one-clock
-// pulse on uio_in[0] accepts it. The stream is clk_div, then 32 instructions,
-// low byte first. rst_n clears that memory.
+// Clock: 50 MHz. Host GPIO is asynchronous to clk.
 //
-// While run is high, ui_in is the byte pulled by the program and uio_in[0]
-// is that byte's valid flag. Protocol pins sit on uio[6:2]. Host pins
-// uio[1:0] and uio[7] are never driven. uo_out shows the pin values until
-// a push is pending, then it shows the received byte.
+// Pin contract:
+//   ui_in[7:0]  bundled program-load data
+//   uio[0]      asynchronous load request input, never driven
+//   uio[1]      registered load acknowledge output
+//   uio[5:2]    protocol pins 3:0
+//   uio[6]      reserved RX valid output, driven zero
+//   uio[7]      asynchronous RX acknowledge input, never driven
+//   uo_out[7:0] reserved RX data, driven zero
+//
+// Shared rst_n_int is asynchronously asserted and synchronously released.
+// After startup qualification, 66 completed load handshakes start execution.
 
 module tt_um_abhictrl_protocol_emulator (
     input  wire [7:0] ui_in,
@@ -25,6 +33,13 @@ module tt_um_abhictrl_protocol_emulator (
     input  wire       rst_n
 );
 
+    logic       rst_n_int;
+    logic       req_sync;
+    logic       rx_ack_sync;
+    logic       host_ready;
+    logic       load_wr_stb;
+    logic       load_ack;
+    logic       run;
     logic       din_ready;
     logic [4:0] pins;
     logic [4:0] pindirs;
@@ -32,16 +47,38 @@ module tt_um_abhictrl_protocol_emulator (
     logic [7:0] rx_data;
     logic       rx_valid;
     logic       load_complete;
-    logic [4:0] pin_meta;
-    logic [4:0] pin_sync;
-    logic [4:0] pin_pad;
+    logic [3:0] pin_meta;
+    logic [3:0] pin_sync;
+    logic [3:0] pin_pad;
 
-    // Resolve the pad the same way the package does: a driven pin reads
-    // back its own output, a released pin reads the external level.
-    assign pin_pad = uio_oe[6:2] & uio_out[6:2] | ~uio_oe[6:2] & uio_in[6:2];
+    host_cdc u_cdc (
+        .clk          (clk),
+        .rst_n        (rst_n),
+        .tx_req_async (uio_in[0]),
+        .rx_ack_async (uio_in[7]),
+        .rst_n_int    (rst_n_int),
+        .tx_req_sync  (req_sync),
+        .rx_ack_sync  (rx_ack_sync),
+        .host_ready   (host_ready)
+    );
 
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
+    host_load_ctrl u_load (
+        .clk           (clk),
+        .rst_n_int     (rst_n_int),
+        .host_ready    (host_ready),
+        .req_sync      (req_sync),
+        .load_complete (load_complete),
+        .load_wr_stb   (load_wr_stb),
+        .load_ack      (load_ack),
+        .run           (run)
+    );
+
+    // Resolve protocol pads 0-3 on uio[5:2]. A driven pin reads back its
+    // own output. A released pin reads the external level.
+    assign pin_pad = (uio_oe[5:2] & uio_out[5:2]) | (~uio_oe[5:2] & uio_in[5:2]);
+
+    always_ff @(posedge clk or negedge rst_n_int) begin
+        if (!rst_n_int) begin
             pin_meta <= '0;
             pin_sync <= '0;
         end else begin
@@ -53,29 +90,34 @@ module tt_um_abhictrl_protocol_emulator (
     pio_sm #(
         .LOAD_UART_IMAGE(1'b0)
     ) u_pio (
-        .clk      (clk),
-        .rst_n    (rst_n),
-        .run      (uio_in[1]),
-        .wr_stb   (uio_in[0] & ~uio_in[1]),
-        .wr_data  (ui_in),
-        .din      (ui_in),
-        .din_valid(uio_in[0] & uio_in[1]),
-        .pin_in   (pin_sync),
-        .rx_read  (uio_in[7] & uio_in[1]),
-        .din_ready(din_ready),
-        .pins     (pins),
-        .pindirs  (pindirs),
-        .isr      (isr),
-        .rx_data  (rx_data),
-        .rx_valid (rx_valid),
-        .load_complete(load_complete)
+        .clk           (clk),
+        .rst_n         (rst_n_int),
+        .run           (run),
+        .wr_stb        (load_wr_stb),
+        .wr_data       (ui_in),
+        .din           (8'h00),
+        .din_valid     (1'b0),
+        .pin_in        ({1'b0, pin_sync}),
+        .rx_read       (1'b0),
+        .din_ready     (din_ready),
+        .pins          (pins),
+        .pindirs       (pindirs),
+        .isr           (isr),
+        .rx_data       (rx_data),
+        .rx_valid      (rx_valid),
+        .load_complete (load_complete)
     );
 
-    assign uo_out  = rx_valid ? rx_data : {3'b0, pins};
-    assign uio_out = {1'b0, pins, 2'b00};
-    assign uio_oe  = {1'b0, pindirs, 2'b00};
+    // RX data and RX valid stay inactive until H5. Handshake outputs are
+    // registered in host_load_ctrl or tied to a constant.
+    assign uo_out  = 8'h00;
+    assign uio_out = {1'b0, 1'b0, pins[3:0], load_ack, 1'b0};
+    // uio[1] and uio[6] are always driven. uio[0] and uio[7] are never
+    // driven. Protocol enables use only pindirs[3:0]. Reset drives 8'h42.
+    assign uio_oe  = {1'b0, 1'b1, pindirs[3:0], 1'b1, 1'b0};
 
-    wire _unused = &{ena, din_ready, isr, load_complete, uio_in[7], 1'b0};
+    wire _unused = &{ena, din_ready, isr, rx_data, rx_valid, rx_ack_sync,
+                     pins[4], pindirs[4], uio_in[1], uio_in[6], 1'b0};
 
 endmodule
 
