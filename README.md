@@ -1,6 +1,6 @@
 # Protocol Emulator ASIC
 
-Programmable pin-engine ASIC for serial protocol emulation. A host loads a 66-byte program image: a two-byte divider stored in the divider register, then 64 instruction bytes stored in the 32-word memory. The engine then drives and samples protocol pins under that programmable clock divider. After execution starts, later host bytes enter a one-byte TX buffer, and received bytes leave through a four-phase RX handshake. UART transmission is locally verified on the integrated shell and on the standalone engine. SPI, I2C, and other protocol programs are not implemented.
+Programmable pin-engine ASIC for serial protocol emulation. A host loads a 66-byte program image: a two-byte divider stored in the divider register, then 64 instruction bytes stored in the 32-word memory. The engine then drives and samples protocol pins under that programmable clock divider. After execution starts, later host bytes enter a one-byte TX buffer, and received bytes leave through a four-phase RX handshake. UART transmission and UART reception are locally verified on the integrated shell. SPI, I2C, and other protocol programs are not implemented.
 
 This repository is a Jane Street ASIC competition entry targeting Tiny Tapeout IHP SG13CMOS5L, 8x4 tiles, 50 MHz.
 
@@ -9,7 +9,7 @@ This repository is a Jane Street ASIC competition entry targeting Tiny Tapeout I
 | Area | Status |
 | --- | --- |
 | Integrated chip | Pin engine in the Tiny Tapeout shell. H6 four-bit protocol pins sit on the H5 load, TX, and RX path. |
-| Demonstrated program | UART 8-N-1 transmit at divider 434, 50 MHz, 115207.4 baud, locally verified on the integrated shell and on the standalone engine. |
+| Demonstrated programs | UART 8-N-1 transmit at divider 434 and UART 8-N-1 receive at dividers 14, 28 and 168. TX and RX are separate loadable images. |
 | Host path | Shared reset/CDC, four-phase load handshake, automatic execution after the 66th completed handshake, four-phase TX accept into a one-byte buffer, and four-phase RX presentation from the existing engine byte. |
 | Physical implementation | Previous engine revision `754b74d` closed the 8x4 GDS, precheck, and gate-level flow. The H6 working tree has no new physical result. |
 
@@ -98,7 +98,7 @@ Internal `pio_sm` `pins`, `pindirs`, and `pin_in` are four bits. The shell expos
 - Standalone fixed-function UART transmitter used as the Milestone 1 reference
 - Standalone `pio_sm` UART transmit and receive primitives
 
-Integrated UART transmission through the shell is locally verified. The RX handshake is locally verified with directed pin and engine tests. Four-bit pin migration is locally verified with assembler, engine, shell, and differential tests. UART receive programs are not implemented. Physical sign-off for the H6 working tree is pending.
+Integrated UART transmission and UART reception through the shell are locally verified. The RX handshake is locally verified with directed pin and engine tests. Four-bit pin migration is locally verified with assembler, engine, shell, and differential tests. Invalid UART frames are discarded without a framing-error status. Physical sign-off for the H6 working tree is pending.
 
 ## Verification
 
@@ -106,13 +106,13 @@ Local simulation is directed and cycle-compared. Check counts are not coverage m
 
 | Check | Latest local result |
 | --- | --- |
-| `make verify` | Pass: UART, H6 shell, engine UART, 134 pin checks, 6162 model/RTL clocks, assembler/model |
+| `make verify` | Pass: UART, H6 shell, engine UART, 134 pin checks, 6162 model/RTL clocks, assembler/model including UART RX |
 | Standalone CDC bench | 158 checks, 0 errors |
 | Standalone load integration | 1714 checks, 0 errors; 66 strobes, 66 stores, 66 completed handshakes |
 | H4 TX integration bench | 185 checks, 0 errors |
 | H5 RX integration bench | 364 checks, 0 errors |
 | H6 pin bench | 134 checks, 0 errors |
-| Cocotb H6 shell regression | 9 passing tests |
+| Cocotb H6 shell regression | 19 passing tests, including UART RX U01–U10 |
 | H6 directed host-interface tests | 18 passing tests, including D09, D11, D13 and RX cases |
 
 Details: [docs/verification.md](docs/verification.md).
@@ -136,6 +136,7 @@ make lint-host-load && make sim-host-load
 make lint-host-tx && make sim-host-tx
 make lint-host-rx && make sim-host-rx
 python3 sw/pio_model.py --assemble sw/uart_tx.asm --divider 434
+python3 sw/pio_model.py --assemble sw/uart_rx.asm --divider 14
 ```
 
 `make verify` runs the default UART, shell, engine, and differential benches. The host CDC, load, TX, and RX benches are isolated targets and are not part of `make verify`.
@@ -159,5 +160,6 @@ SPI and I2C programs remain planned work after the engine and host path are stab
 | [docs/verification.md](docs/verification.md) | Benches, commands, and evidence |
 | [docs/milestones.md](docs/milestones.md) | Milestone checklist and physical history |
 | [docs/uart_tx.md](docs/uart_tx.md) | Fixed-function UART transmitter |
+| [docs/uart_rx.md](docs/uart_rx.md) | Loadable UART receive program |
 | [docs/competition.md](docs/competition.md) | Competition constraints |
 | [docs/context/](docs/context/) | 2026-12-24 architectural audit |

@@ -16,6 +16,7 @@ from pathlib import Path
 
 import cocotb
 from cocotb.clock import Clock
+from cocotb.simtime import get_sim_time
 from cocotb.triggers import ClockCycles, FallingEdge
 
 TEST_DIR = Path(__file__).resolve().parent
@@ -27,6 +28,18 @@ sys.path.insert(0, str(ROOT / "sw"))
 from host_driver import CocotbPins, HostDriver, HostTiming  # noqa: E402
 from pio_model import ASM_PATH, assemble, load_stream  # noqa: E402
 from uart_checker import check_uart_trace  # noqa: E402
+from uart_rx_driver import (  # noqa: E402
+    UartRxDriver,
+    check_rx_pins,
+    delay_ns,
+    expect_no_rx_before,
+    expect_no_rx_valid,
+    publication_guard_ns,
+    rx_timeout_ns,
+    rx_valid,
+    set_uart_rx_level,
+    snapshot as uart_snapshot,
+)
 
 CLK_NS = 20
 STARTUP_CLOCKS = 12
@@ -462,3 +475,261 @@ async def test_rx_handshake_readback(dut):
     assert int(dut.uio_out.value) & 0x40 == 0, snapshot(dut)
     payload = await driver.rx_byte()
     assert payload == 0x00, snapshot(dut)
+
+
+UART_RX_ASM = ROOT / "sw" / "uart_rx.asm"
+UART_RX_DIVIDERS = {115200: 14, 57600: 28, 9600: 168}
+UART_RX_BYTES = (0x00, 0xFF, 0x55, 0xAA, 0x01, 0x80, 0x96, 0x37)
+
+
+def uart_rx_image(divider: int) -> bytes:
+    image = load_stream(assemble(UART_RX_ASM.read_text()), divider)
+    assert len(image) == 66, f"UART RX image length {len(image)}"
+    return image
+
+
+async def start_uart_rx(
+    dut,
+    baud: int = 115200,
+    baud_offset: float = 0.0,
+    start_clock_first: bool = True,
+):
+    if start_clock_first:
+        await start_clock(dut)
+    set_uart_rx_level(dut, 1)
+    timeout_ns = rx_timeout_ns(baud * (1.0 + baud_offset), frames=6)
+    driver = HostDriver(
+        CocotbPins(dut),
+        HostTiming(timeout_ns=timeout_ns, startup_clocks=STARTUP_CLOCKS),
+    )
+    await driver.reset_and_startup()
+    set_uart_rx_level(dut, 1)
+    check_host_contract(dut)
+    check_rx_pins(dut)
+    divider = UART_RX_DIVIDERS[baud]
+    await driver.load_image(uart_rx_image(divider))
+    # Arming needs wait 1 then wait 0. Divider 168 first ticks are far
+    # later than the 16-clock pause that is enough at divider 14.
+    await ClockCycles(dut.clk, max(16, 8 * divider))
+    set_uart_rx_level(dut, 1)
+    check_rx_pins(dut)
+    uart = UartRxDriver(dut, baud, baud_offset=baud_offset)
+    uart.idle()
+    return driver, uart
+
+
+async def reload_uart_rx(dut, baud: int = 115200, baud_offset: float = 0.0):
+    dut.rst_n.value = 0
+    await ClockCycles(dut.clk, 3)
+    return await start_uart_rx(
+        dut, baud, baud_offset=baud_offset, start_clock_first=False
+    )
+
+
+async def receive_uart_byte(dut, driver, uart, payload: int, phase_ns: float = 0.0) -> int:
+    send_task = cocotb.start_soon(uart.send_frame(payload, phase_ns=phase_ns))
+    start_ns = None
+    timeout_ns = rx_timeout_ns(uart.baud, frames=2)
+    waited = 0.0
+    while waited <= timeout_ns:
+        await FallingEdge(dut.clk)
+        check_rx_pins(dut)
+        if ((int(dut.uio_in.value) >> 2) & 1) == 0:
+            start_ns = float(get_sim_time(unit="ns"))
+            break
+        waited += CLK_NS
+    if start_ns is None:
+        send_task.cancel()
+        raise AssertionError(
+            f"UART start bit missing for 0x{payload:02x}; " + uart_snapshot(dut)
+        )
+    await expect_no_rx_before(
+        dut,
+        start_ns,
+        start_ns + publication_guard_ns(uart.baud),
+        f"payload 0x{payload:02x}",
+    )
+    got = await driver.rx_byte()
+    await send_task
+    check_rx_pins(dut)
+    assert got == payload, (
+        f"UART RX expected 0x{payload:02x}, got 0x{got:02x}; " + uart_snapshot(dut)
+    )
+    return got
+
+
+@cocotb.test()
+async def test_uart_rx_u01_idle(dut):
+    """U01: idle-high RX produces no unsolicited publication."""
+    driver, uart = await start_uart_rx(dut, 115200)
+    uart.idle()
+    await expect_no_rx_valid(dut, 3 * 10 * uart.bit_ns, "U01 idle")
+    check_rx_pins(dut)
+    assert driver.mode == "run"
+
+
+@cocotb.test()
+async def test_uart_rx_u02_valid_frames(dut):
+    """U02: representative valid frames publish exact payloads once."""
+    driver, uart = await start_uart_rx(dut, 115200)
+    for payload in UART_RX_BYTES:
+        await receive_uart_byte(dut, driver, uart, payload)
+        await expect_no_rx_valid(dut, 2 * uart.bit_ns, f"U02 extra publication 0x{payload:02x}")
+
+
+@cocotb.test()
+async def test_uart_rx_u03_false_start(dut):
+    """U03: a short low pulse is rejected and the next valid frame is received."""
+    driver, uart = await start_uart_rx(dut, 115200)
+    monitor = cocotb.start_soon(
+        expect_no_rx_valid(dut, 4 * uart.bit_ns, "U03 false start")
+    )
+    await uart.false_start(low_bits=0.25)
+    await monitor
+    await receive_uart_byte(dut, driver, uart, 0x5A)
+
+
+@cocotb.test()
+async def test_uart_rx_u04_framing_error(dut):
+    """U04: a low stop bit is discarded and a later valid frame recovers."""
+    driver, uart = await start_uart_rx(dut, 115200)
+    monitor = cocotb.start_soon(
+        expect_no_rx_valid(dut, 12 * uart.bit_ns, "U04 framing error")
+    )
+    await uart.send_frame(0xA5, stop=0)
+    uart.idle()
+    await monitor
+    await receive_uart_byte(dut, driver, uart, 0x3C)
+
+
+@cocotb.test()
+async def test_uart_rx_u05_extended_low(dut):
+    """U05: a long low interval publishes nothing and recovery still works."""
+    driver, uart = await start_uart_rx(dut, 115200)
+    duration_ns = 25 * uart.bit_ns
+    monitor = cocotb.start_soon(
+        expect_no_rx_valid(dut, duration_ns + 2 * uart.bit_ns, "U05 extended low")
+    )
+    await uart.hold_low(duration_ns)
+    await delay_ns(2 * uart.bit_ns)
+    await monitor
+    await receive_uart_byte(dut, driver, uart, 0x81)
+
+
+@cocotb.test()
+async def test_uart_rx_u06_back_to_back(dut):
+    """U06: consecutive frames are received while RX is serviced concurrently."""
+    driver, uart = await start_uart_rx(dut, 115200)
+    payloads = [0x12, 0x34, 0x56, 0x78, 0x9A]
+    received: list[int] = []
+
+    async def reader() -> None:
+        for expected in payloads:
+            value = await driver.rx_byte()
+            received.append(value)
+            assert value == expected, (
+                f"U06 expected 0x{expected:02x}, got 0x{value:02x}; "
+                + uart_snapshot(dut)
+            )
+
+    reader_task = cocotb.start_soon(reader())
+    await uart.send_back_to_back(payloads)
+    await reader_task
+    assert received == payloads, f"U06 received {received}"
+    await expect_no_rx_valid(dut, 3 * uart.bit_ns, "U06 duplicate publication")
+    check_rx_pins(dut)
+
+
+@cocotb.test()
+async def test_uart_rx_u07_asynchronous_sampling(dut):
+    """U07: 115200 reception tolerates phase offsets and +/-2% baud error."""
+    payloads = (0x96, 0x37)
+    phases = (0.0, 9.0, 137.0)
+    offsets = (-0.02, 0.0, 0.02)
+    first = True
+    for offset in offsets:
+        for phase in phases:
+            if first:
+                driver, uart = await start_uart_rx(dut, 115200, baud_offset=offset)
+                first = False
+            else:
+                driver, uart = await reload_uart_rx(dut, 115200, baud_offset=offset)
+            for payload in payloads:
+                await receive_uart_byte(dut, driver, uart, payload, phase_ns=phase)
+
+
+@cocotb.test()
+async def test_uart_rx_u08_multiple_baud_rates(dut):
+    """U08: identical instructions receive 9600, 57600 and 115200 frames."""
+    for index, baud in enumerate((9600, 57600, 115200)):
+        if index == 0:
+            driver, uart = await start_uart_rx(dut, baud)
+        else:
+            driver, uart = await reload_uart_rx(dut, baud)
+        for payload in (0x00, 0xFF, 0x96):
+            await receive_uart_byte(dut, driver, uart, payload)
+        check_rx_pins(dut)
+
+
+@cocotb.test()
+async def test_uart_rx_u09_backpressure(dut):
+    """U09: an unread byte stays stable and the next byte publishes after retirement."""
+    driver, uart = await start_uart_rx(dut, 115200)
+    send_first = cocotb.start_soon(uart.send_frame(0x11))
+    timeout_ns = rx_timeout_ns(uart.baud, frames=2)
+    waited = 0.0
+    while waited <= timeout_ns:
+        await FallingEdge(dut.clk)
+        check_rx_pins(dut)
+        if rx_valid(dut):
+            break
+        waited += CLK_NS
+    else:
+        raise AssertionError("U09 first rx_valid missing; " + uart_snapshot(dut))
+    await send_first
+    assert int(dut.uo_out.value) == 0x11, uart_snapshot(dut)
+    send_second = cocotb.start_soon(uart.send_frame(0x22))
+    elapsed = 0.0
+    hold_ns = 11 * uart.bit_ns
+    while elapsed < hold_ns:
+        await FallingEdge(dut.clk)
+        check_rx_pins(dut)
+        assert rx_valid(dut) == 1, "U09 first byte withdrawn while unread; " + uart_snapshot(dut)
+        assert int(dut.uo_out.value) == 0x11, (
+            "U09 second frame overwrote the unread byte; " + uart_snapshot(dut)
+        )
+        elapsed += CLK_NS
+    await send_second
+    first = await driver.rx_byte()
+    assert first == 0x11, uart_snapshot(dut)
+    second = await driver.rx_byte()
+    assert second == 0x22, uart_snapshot(dut)
+    await expect_no_rx_valid(dut, 3 * uart.bit_ns, "U09 duplicate publication")
+    check_rx_pins(dut)
+
+
+@cocotb.test()
+async def test_uart_rx_u10_reset_during_reception(dut):
+    """U10: reset mid-frame publishes nothing; reload restores reception."""
+    driver, uart = await start_uart_rx(dut, 115200)
+    send_task = cocotb.start_soon(uart.send_frame(0xC3))
+    waited = 0.0
+    start_seen = False
+    while waited <= rx_timeout_ns(uart.baud):
+        await FallingEdge(dut.clk)
+        if ((int(dut.uio_in.value) >> 2) & 1) == 0:
+            start_seen = True
+            break
+        waited += CLK_NS
+    assert start_seen, "U10 start bit missing before reset; " + uart_snapshot(dut)
+    await delay_ns(4 * uart.bit_ns)
+    assert rx_valid(dut) == 0, "U10 published a partial frame; " + uart_snapshot(dut)
+    dut.rst_n.value = 0
+    send_task.cancel()
+    await ClockCycles(dut.clk, 3)
+    assert int(dut.uio_out.value) & 0x40 == 0, uart_snapshot(dut)
+    assert int(dut.uo_out.value) == 0, uart_snapshot(dut)
+    driver, uart = await start_uart_rx(dut, 115200, start_clock_first=False)
+    await expect_no_rx_valid(dut, 2 * uart.bit_ns, "U10 publication after reset")
+    await receive_uart_byte(dut, driver, uart, 0x3C)
+    check_rx_pins(dut)

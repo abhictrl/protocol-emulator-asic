@@ -25,7 +25,7 @@ Pulled ahead of Milestone 2 after the November 9, 2026 announcement confirming 8
 
 ## Milestone 2 — Reloadable I/O engine
 
-The shell loads and runs the UART transmit program. SPI and I2C programs are not written.
+The shell loads and runs the UART transmit program and the UART receive program. SPI and I2C programs are not written.
 
 | Item | Status | Evidence |
 | --- | --- | --- |
@@ -48,7 +48,7 @@ The selected host-interface replacement is specified in [HOST_INTERFACE_SPEC.md]
 | H3B — Shell loading integration | simulated | `make verify` and H3B directed tests, 2026-12-26: shell load/execute/reload passed; D09 deferred to H4 |
 | H4 — TX buffering | simulated | `make verify`, `make sim-host-tx`, default cocotb and H4 directed tests, 2026-12-26: TX accept, UART frames, D09 and D12 passed |
 | H5 — RX handshake | simulated | `make verify`, `make sim-host-rx`, default cocotb and H5 directed tests, 2026-12-27: RX presentation, divider-independent valid withdrawal, held-ack backpressure, same-tick replacement, aligned ACK-low tick retirement, `WAIT_ACK_LOW` and `RETIRE` reset abort, retirement without replacement, and TX accept during a stalled RX-only `push` passed |
-| H6 — Complete interface and pin migration | simulated | `make verify`, host benches, default cocotb and directed tests, 2026-12-27: four-bit pins, assembler bounds, Section 8.3 raw encodings, handshake isolation, and preserved H3B/H4/H5 behavior passed |
+| H6 — Complete interface and pin migration | simulated | `make verify`, host benches, default cocotb and directed tests, 2026-12-27: four-bit pins, assembler bounds, Section 8.3 raw encodings, handshake isolation, and preserved H3B/H4/H5 behavior passed. UART RX is a later loadable program on that H6 path; see [uart_rx.md](uart_rx.md). |
 | H7 — Extended verification | not started | — |
 | H8 — Physical implementation and sign-off | not started | Current working tree has no new GDS result |
 
@@ -97,7 +97,7 @@ Deadline **18 January 2027**. Status here is for the final candidate, not bring-
 | Passing Tiny Tapeout 8x4 GDS precheck & GLS | not yet |
 | Architecture and instruction-set doc | partial: TX/RX engine, pin map and loader |
 | Assembler | verified for the current ISA, including wait/in/push |
-| UART, SPI, and I2C example programs | partial: UART TX only |
+| UART, SPI, and I2C example programs | partial: UART TX and UART RX programs |
 | Verification write-up | partial: directed tests |
 | AI-usage note | not yet |
 | Pmod and external-parts notes | not yet |

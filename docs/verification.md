@@ -13,7 +13,7 @@ make lint-host-rx && make sim-host-rx
 
 Those targets do not change the default `make verify` regression. Check counts are simulation results from directed tests and, in the load integration bench, randomized request timing. They are not functional coverage, formal proof, or exhaustive verification.
 
-Tiny Tapeout cocotb ([test/test.py](../test/test.py), [test/tb.v](../test/tb.v)) now exercises the H6 shell through external pins: reset enables, four-phase load, autonomous protocol execution, incomplete images, word 31, programmed holds, handshake isolation, pin sampling, reset/reload, TX accept without reload, UART frames on `uio[2]`, held-request single transmission, backpressure, divider 434 timing, reset during transmission, and RX handshake readback. These tests are shared by GitHub Actions RTL (`test.yaml`) and later post-PnR gate-level simulation. Pre-redesign receive-readback tests remain preserved in [test/test_legacy_runtime.py](../test/test_legacy_runtime.py). Directed H6 host-interface tests live in [test/host_interface/](../test/host_interface/), including D09, D11, D13 and the RX cases. See [milestones.md](milestones.md) for revision-specific results.
+Tiny Tapeout cocotb ([test/test.py](../test/test.py), [test/tb.v](../test/tb.v)) now exercises the H6 shell through external pins: reset enables, four-phase load, autonomous protocol execution, incomplete images, word 31, programmed holds, handshake isolation, pin sampling, reset/reload, TX accept without reload, UART frames on `uio[2]`, held-request single transmission, backpressure, divider 434 timing, reset during transmission, RX handshake readback, and UART RX U01–U10. UART RX uses the independent pin driver in [test/host_interface/uart_rx_driver.py](../test/host_interface/uart_rx_driver.py) and the loadable image from [sw/uart_rx.asm](../sw/uart_rx.asm). Details: [uart_rx.md](uart_rx.md). These tests are shared by GitHub Actions RTL (`test.yaml`) and later post-PnR gate-level simulation. Pre-redesign receive-readback tests remain preserved in [test/test_legacy_runtime.py](../test/test_legacy_runtime.py). Directed H6 host-interface tests live in [test/host_interface/](../test/host_interface/), including D09, D11, D13 and the RX cases. See [milestones.md](milestones.md) for revision-specific results.
 
 This is directed and lightly random simulation. It is not formal verification. Assertions and formal checks are Milestone 3.
 
@@ -111,28 +111,30 @@ On 2026-12-25 the load bench rejected two scratch mutations of `host_load_ctrl.s
 
 Helper tests in `test/test_host_helpers.py` and `test/host_interface/test_directed_helpers.py` cover the pin-level driver, monitor, and scoreboard. `test/host_smoke/` is an isolated cocotb fixture for those helpers. The H6 directed suite in `test/host_interface/` runs against the integrated shell, including D09, D11, D13 and the RX cases.
 
-Shell-level UART transmit and the RX handshake are locally verified. `tb/pio_sm_tb.sv` and `tb/pio_trace_tb.sv` continue to check UART frames, `pull`, `push`, and `rx_read` on the standalone engine.
+Shell-level UART transmit, UART receive and the RX handshake are locally verified. `tb/pio_sm_tb.sv` and `tb/pio_trace_tb.sv` continue to check UART frames, `pull`, `push`, and `rx_read` on the standalone engine. UART RX model checks assemble [sw/uart_rx.asm](../sw/uart_rx.asm) and generate wire timing from the requested baud, not from the receiver divider.
 
 ## Last verified
 
 | | |
 | --- | --- |
 | Date | 2026-12-27 |
-| Command | `make verify`; `make lint-host-cdc`; `make lint-host-load`; `make lint-host-tx`; `make lint-host-rx`; `make sim-host-cdc`; `make sim-host-load`; `make sim-host-tx`; `make sim-host-rx`; default cocotb; H6 directed host-interface tests; helper unit tests |
+| Command | `make verify`; `make model`; `make lint-host-cdc`; `make lint-host-load`; `make lint-host-tx`; `make lint-host-rx`; `make sim-host-cdc`; `make sim-host-load`; `make sim-host-tx`; `make sim-host-rx`; default cocotb with Verilator; H6 directed host-interface tests; helper unit tests. After the 9.25-bit UART RX publication-guard change: `make model` and `(cd test && make SIM=verilator EXTRA_ARGS=--timing)`. |
 | Lint | Verilator 5.052, `-Wall`, clean (`uart_tx`, `pio_sm`, H6 shell, `host_cdc`, `host_load_ctrl`, `host_tx_ctrl`, `host_rx_ctrl`) |
 | `uart_tx_tb` (100 MHz, `CLKS_PER_BIT=868`) | `TEST PASSED`, 34 frames, 0 errors, 8680 clocks/frame, `$finish` at 3 ms |
 | `tt_um_tb` | `TEST PASSED`, 10474 checks, 0 errors; H6 load, execute, TX accept, UART frames, backpressure, reset/reload, word 31, handshake isolation, raw oversized masks, pin sampling and RX handshake |
 | `pio_sm_tb` (50 MHz, divider 434) | `TEST PASSED`, 11 standalone engine frames |
 | `pio_pins_tb` | `TEST PASSED`, 134 checks, 0 errors |
 | `pio_trace_tb` | `TEST PASSED`, 6162 model/RTL clocks |
-| Python model | seven directed bytes and three consecutive frames; reset image matched; eight unit tests passed |
-| Local cocotb RTL | Verilator 5.052, Python 3.13, cocotb 2.0.1: 9 H6 shell tests passed |
+| Python model | seven directed TX bytes and three consecutive TX frames; reset image matched; 20 unit tests passed, including UART RX assembly, all 256 values at 9600/57600/115200, framing rejection and ±2% baud with phase offsets |
+| Local cocotb RTL | Verilator 5.052, Python 3.13, cocotb 2.0.1: 19 H6 shell tests passed, including UART RX U01–U10. A later local rerun after the 9.25-bit publication guard also passed 19/19. |
 | H6 directed host-interface | 18 passing tests: D01, D02, D05, D06, D07, D08, D09, D10, D11, D12, D13, and RX R01, R02, R03/R04/R09, R05, R06/R07, R10, R11 |
 | `host_cdc_tb` | `TEST PASSED`, 158 checks, 0 errors |
 | `host_load_ctrl_tb` | `TEST PASSED`, 1714 checks, 0 errors; 66 strobes, 66 storage operations, 66 completed handshakes |
 | `host_tx_ctrl_tb` | `TEST PASSED`, 185 checks, 0 errors |
 | `host_rx_ctrl_tb` | `TEST PASSED`, 364 checks, 0 errors; aligned ACK-low tick retirement at divider 1 and 434; `RETIRE` reset; TX accept during a stalled RX-only `push` |
 | Host helper / directed helper | 41 passing helper tests this session |
-| Icarus cocotb | not run; `iverilog` is not installed on this machine |
+| UART RX shell cases | U01 idle, U02 valid frames, U03 false start, U04 framing error, U05 extended low, U06 back-to-back, U07 phase and ±2% baud at 115200, U08 9600/57600/115200, U09 backpressure, U10 reset during reception |
+| Icarus cocotb | not run locally; `iverilog` is not installed on this machine |
+| Independent review, 2026-12-27 | Separate from the local Verilator runs. Icarus Verilog 12.0, cocotb 2.0.1: default cocotb 19/19, isolated host-interface 18/18, Python assembler/model 20/20, host helper unit tests 41/41. Strengthened 9.25-bit UART RX publication guard: 10/10 UART RX tests passed in a scratch copy. |
 | Yosys synthesis sanity | not run; `yosys` is not installed on this machine |
 | GDS / Precheck / GLS | **not yet verified** for the H6 working tree. `754b74d` passed those jobs on 2026-12-17. H6 GDS, timing closure, CDC sign-off and GLS remain pending |

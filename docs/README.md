@@ -12,6 +12,7 @@ Design notes, diagrams, and verification evidence for the protocol emulator. The
 | [verification.md](verification.md) | Benches, commands, and latest local evidence |
 | [milestones.md](milestones.md) | Milestone checklist, physical history, and host-interface roadmap |
 | [uart_tx.md](uart_tx.md) | Milestone 1 fixed-function transmitter |
+| [uart_rx.md](uart_rx.md) | Loadable UART 8-N-1 receive program |
 | [competition.md](competition.md) | Organizer rules. Not a claim about the RTL. |
 | [info.md](info.md) | Tiny Tapeout datasheet text for the current shell |
 | [context/](context/) | Architectural audit dated 2026-12-24. Historical evidence, not the current status page. |
