@@ -1,10 +1,10 @@
 # UART receiver program
 
-Loadable 8-N-1 receive program for the H6 pin engine. The program is [sw/uart_rx.asm](../sw/uart_rx.asm). It uses the existing ISA, divider, `wait`/`in`/`push` path and four-phase host RX handshake. There is no dedicated UART receive hardware.
+Loadable 8-N-1 receive program for the pin engine. The program is [sw/uart_rx.asm](../sw/uart_rx.asm). It uses the existing ISA, divider, `wait`/`in`/`push` path and four-phase host RX handshake. There is no dedicated UART receive hardware.
 
 UART transmit and UART receive are separate loadable programs. A running image does not switch between them. Reload requires reset.
 
-This page records locally simulated behavior. It is not physical sign-off, gate-level verification, silicon validation, or an exhaustive baud-tolerance claim.
+This page records simulated behavior, including the gate-level cocotb pass on commit `d7de6f3`. It is not complete physical sign-off, silicon validation, or an exhaustive baud-tolerance claim.
 
 ## Receiver architecture
 
@@ -219,4 +219,6 @@ Independent review on 2026-12-27, executed separately from the local Verilator r
 | Host helper unit tests | 41/41 passed |
 | Strengthened 9.25-bit UART RX publication guard | 10/10 UART RX tests passed in a scratch copy |
 
-These results are directed RTL and tick-model simulation. They do not demonstrate gate-level behavior, board timing, or exhaustive baud tolerance.
+These local results are directed RTL and tick-model simulation. They do not by themselves demonstrate board timing or exhaustive baud tolerance.
+
+Gate-level cocotb for commit `d7de6f3` passed the same default suite, including UART RX U01–U10, in [GitHub Actions run 52067725208](https://github.com/abhictrl/protocol-emulator-asic/actions/runs/52067725208). That result is gate-level simulation of the hardened netlist. It is not silicon validation.

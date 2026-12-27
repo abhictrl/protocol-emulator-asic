@@ -35,11 +35,11 @@ The shell loads and runs the UART transmit program and the UART receive program.
 | Host load and shell swap | simulated | [src/tt_um_abhictrl_protocol_emulator.sv](../src/tt_um_abhictrl_protocol_emulator.sv), [tb/tt_um_tb.sv](../tb/tt_um_tb.sv): load, frame `0xA5`, reset clears the program, reload, frame `0x55` |
 | Split instruction path (plan step 1) | simulated; `754b74d` closed the later physical gate | `make verify`, 2026-12-14: UART regressions passed; 3565 model/RTL clocks and three detected scratch faults. Two reads per clock, four steps per tick at divider ≥ 2, two at divider 1. [Evidence](verification.md) |
 | Assembler and host images (plan step 2) | verified locally for current ISA | `make verify`, 2026-12-14: six unit tests including rejected operands and exact load bytes. Cocotb/Verilator passed both shell tests, including delays, excess strobe and wrap. [CLI](isa.md#assembling-a-host-image) |
-| Pin input and host contract (plan step 3) | simulated; physical result open | `make verify`, 2026-12-24: wait/in/push, synchronized pin sampling, host readback, and host pins left undriven. 4465 model/RTL clocks, seven unit tests, three cocotb tests. [ISA](isa.md) |
+| Pin input and host contract (plan step 3) | simulated; later physical result recorded at `d7de6f3` | `make verify`, 2026-12-24: wait/in/push, synchronized pin sampling, host readback, and host pins left undriven. 4465 model/RTL clocks, seven unit tests, three cocotb tests. [ISA](isa.md) |
 
 ## Host-interface redesign
 
-The selected host-interface replacement is specified in [HOST_INTERFACE_SPEC.md](HOST_INTERFACE_SPEC.md). H5 integrates program loading, one-byte TX buffering, and the RX handshake into the Tiny Tapeout shell. H6 migrates the internal protocol-pin datapath to four bits.
+The selected host-interface replacement is specified in [HOST_INTERFACE_SPEC.md](HOST_INTERFACE_SPEC.md). Program loading, one-byte TX buffering, the RX handshake, and the four-bit protocol-pin datapath are implemented in the current shell. The labels below are historical step names.
 
 | Step | Status | Evidence |
 | --- | --- | --- |
@@ -48,11 +48,11 @@ The selected host-interface replacement is specified in [HOST_INTERFACE_SPEC.md]
 | H3B — Shell loading integration | simulated | `make verify` and H3B directed tests, 2026-12-26: shell load/execute/reload passed; D09 deferred to H4 |
 | H4 — TX buffering | simulated | `make verify`, `make sim-host-tx`, default cocotb and H4 directed tests, 2026-12-26: TX accept, UART frames, D09 and D12 passed |
 | H5 — RX handshake | simulated | `make verify`, `make sim-host-rx`, default cocotb and H5 directed tests, 2026-12-27: RX presentation, divider-independent valid withdrawal, held-ack backpressure, same-tick replacement, aligned ACK-low tick retirement, `WAIT_ACK_LOW` and `RETIRE` reset abort, retirement without replacement, and TX accept during a stalled RX-only `push` passed |
-| H6 — Complete interface and pin migration | simulated | `make verify`, host benches, default cocotb and directed tests, 2026-12-27: four-bit pins, assembler bounds, Section 8.3 raw encodings, handshake isolation, and preserved H3B/H4/H5 behavior passed. UART RX is a later loadable program on that H6 path; see [uart_rx.md](uart_rx.md). |
+| H6 — Complete interface and pin migration | simulated; four-bit pins implemented | `make verify`, host benches, default cocotb and directed tests, 2026-12-27: four-bit pins, assembler bounds, Section 8.3 raw encodings, handshake isolation, and preserved load/TX/RX behavior passed. UART RX is a loadable program on that path; see [uart_rx.md](uart_rx.md). |
 | H7 — Extended verification | not started | — |
-| H8 — Physical implementation and sign-off | not started | Current working tree has no new GDS result |
+| H8 — Physical implementation and sign-off | GDS, precheck, and gate-level simulation passed on `d7de6f3`; complete sign-off not claimed | [Run 52067725208](https://github.com/abhictrl/protocol-emulator-asic/actions/runs/52067725208): worst setup slack +0.5951 ns, worst hold slack +0.1844 ns, zero setup and hold violations, 6,523 standard cells, 103,265 µm² standard-cell area, 8.547% utilization, DRC/LVS/antenna/precheck pass, gate-level cocotb 19/19. Two max-fanout violations remain. Dedicated CDC review is pending. |
 
-Host reset and CDC (`host_cdc`) remains independently simulated: `make sim-host-cdc`, 2026-12-26, 158 checks, 0 errors. The same module is now instantiated by the H6 shell.
+Host reset and CDC (`host_cdc`) remains independently simulated: `make sim-host-cdc`, 2026-12-26, 158 checks, 0 errors. The same module is instantiated by the current shell.
 
 ## Execution plan to 18 January 2027
 
@@ -62,7 +62,11 @@ Baseline, 2026-12-14: `2c30d96` passed local `make verify` (34 fixed UART frames
 
 `754b74d` raised `PL_RESIZER_HOLD_SLACK_MARGIN` to 0.20 ns. The [8x4 build](https://github.com/abhictrl/protocol-emulator-asic/actions/runs/50174602875) passed GDS, precheck, gate-level simulation and the viewer. Post-route `55-openroad-stapostpnr/summary.rpt` reports worst setup slack +1.8059 ns, worst hold slack +0.0901 ns, and zero setup, hold, slew and capacitance violations. Precheck DRC and pin checks passed. Gate-level cocotb passed both shell tests.
 
-**Next gate:** rebuild 8x4 GDS, precheck and GLS for the pin-input revision. Step 3 is simulated locally; protocol programs in step 4 still need that physical check after the RTL change.
+`d7de6f3` is the current programmable-engine physical record. The [8x4 build](https://github.com/abhictrl/protocol-emulator-asic/actions/runs/52067725208) passed GDS, precheck, gate-level simulation and the viewer. Post-route `56-openroad-stapostpnr/summary.rpt` reports worst setup slack +0.5951 ns, worst hold slack +0.1844 ns, and zero setup, hold, slew and capacitance violations. `final/metrics.json` reports 6,523 standard cells, 103,265 µm² standard-cell area, 8.547% utilization, 1,208,170 µm² core area and 1,225,260 µm² die area. Magic DRC, LVS and antenna checks passed. Tiny Tapeout precheck passed. Gate-level cocotb passed 19/19 tests. Two max-fanout violations remain. Dedicated CDC and asynchronous-interface timing review remain pending. This is not complete physical sign-off, fabrication, or silicon validation.
+
+**Next gate:** SPI and I2C programs, extended verification, max-fanout cleanup, and dedicated CDC review. Track physical results by RTL revision; do not count an in-progress build as a pass.
+
+UART transmit, UART receive, the four-phase host path, and the four-bit protocol-pin datapath are implemented. The numbered list below is the original execution plan; completed items are retained as history.
 
 Work in this order. Each change gets a focused test, `make verify`, a scratch mutation for a new checker, updated evidence, `git diff --check`, then a separate commit and push to `origin/main`. Confirm the remote SHA. Check `gh run list --commit "$(git rev-parse HEAD)"` and `gh run view RUN_ID --log-failed` for failures. Markdown-only pushes skip GDS. Track physical results by RTL revision; do not count an in-progress build as a pass.
 
@@ -81,11 +85,11 @@ Work in this order. Each change gets a focused test, `make verify`, a scratch mu
 
 ## Milestone 3 — Assertions, differential random tests, and gate-level verification
 
-Directed instruction-stream differential testing started with `make sim-trace`. Random programs, SystemVerilog assertions, formal checks and final engine gate-level results remain open. The bring-up shell's gate-level test passed on `3177731`.
+Directed instruction-stream differential testing started with `make sim-trace`. Random programs, SystemVerilog assertions and formal checks remain open. Gate-level cocotb passed on `3177731` for the bring-up shell, on `754b74d` for the earlier pin engine, and on `d7de6f3` for the current shell, including UART TX and UART RX.
 
 ## Milestone 4 — Final Tiny Tapeout 8x4 precheck & sign-off
 
-Not started for the finished engine. The bring-up shell already has a passing 8x4 GDS, precheck, and gate-level test on `3177731`. This milestone is that same CMOS5L flow (`TinyTapeout/tt-gds-action@ttihp27a`, `pdk: ihp-sg13cmos5l`) run again on the completed design. Local hardening + custom GDS action is the fallback if GitHub Actions hits the 6-hour limit. An IHP SRAM macro stays unused unless standard-cell memory does not fit comfortably within the 8x4 budget. Rules: [competition.md](competition.md).
+Commit `d7de6f3` passed the CMOS5L 8x4 GDS, precheck, and gate-level flow (`TinyTapeout/tt-gds-action@ttihp27a`, `pdk: ihp-sg13cmos5l`) in [run 52067725208](https://github.com/abhictrl/protocol-emulator-asic/actions/runs/52067725208). Complete physical sign-off is not claimed: two max-fanout violations remain, and dedicated CDC review is pending. The bring-up shell previously passed the same flow on `3177731`. Local hardening + custom GDS action remains the fallback if GitHub Actions hits the 6-hour limit. An IHP SRAM macro stays unused unless standard-cell memory does not fit comfortably within the 8x4 budget. Rules: [competition.md](competition.md).
 
 ## Submission
 
@@ -94,8 +98,8 @@ Deadline **18 January 2027**. Status here is for the final candidate, not bring-
 | Item | Status |
 | --- | --- |
 | Public repository | public on 2026-12-14 (`gh repo view --json visibility`); recheck at release |
-| Passing Tiny Tapeout 8x4 GDS precheck & GLS | not yet |
-| Architecture and instruction-set doc | partial: TX/RX engine, pin map and loader |
+| Passing Tiny Tapeout 8x4 GDS precheck & GLS | passed on `d7de6f3` in run 52067725208; remaining fanout and CDC review items are recorded above |
+| Architecture and instruction-set doc | TX/RX engine, pin map, loader, and [architecture.md](architecture.md) |
 | Assembler | verified for the current ISA, including wait/in/push |
 | UART, SPI, and I2C example programs | partial: UART TX and UART RX programs |
 | Verification write-up | partial: directed tests |

@@ -1,73 +1,111 @@
 # Protocol Emulator ASIC
 
-Programmable pin-engine ASIC for serial protocol emulation. A host loads a 66-byte program image: a two-byte divider stored in the divider register, then 64 instruction bytes stored in the 32-word memory. The engine then drives and samples protocol pins under that programmable clock divider. After execution starts, later host bytes enter a one-byte TX buffer, and received bytes leave through a four-phase RX handshake. UART transmission and UART reception are locally verified on the integrated shell. SPI, I2C, and other protocol programs are not implemented.
+A programmable pin-engine ASIC for serial protocol emulation. One hardware engine executes a loaded 16-bit instruction program, drives or samples four protocol pins, and exchanges bytes with a host through an asynchronous four-phase interface. UART transmit and UART receive run as separate programs on the same unchanged hardware.
 
-This repository is a Jane Street ASIC competition entry targeting Tiny Tapeout IHP SG13CMOS5L, 8x4 tiles, 50 MHz.
+This repository is a Jane Street ASIC competition entry targeting Tiny Tapeout IHP SG13CMOS5L, 8x4 tiles, and a 50 MHz clock.
 
-## Current status
+## Implementation highlights
 
-| Area | Status |
-| --- | --- |
-| Integrated chip | Pin engine in the Tiny Tapeout shell. H6 four-bit protocol pins sit on the H5 load, TX, and RX path. |
-| Demonstrated programs | UART 8-N-1 transmit at divider 434 and UART 8-N-1 receive at dividers 14, 28 and 168. TX and RX are separate loadable images. |
-| Host path | Shared reset/CDC, four-phase load handshake, automatic execution after the 66th completed handshake, four-phase TX accept into a one-byte buffer, and four-phase RX presentation from the existing engine byte. |
-| Physical implementation | Previous engine revision `754b74d` closed the 8x4 GDS, precheck, and gate-level flow. The H6 working tree has no new physical result. |
+- Custom programmable pin engine with a 16-bit instruction set
+- 32-word reloadable instruction memory and a 16-bit clock divider
+- Four programmable protocol pins on `uio[5:2]`
+- Asynchronous four-phase host interface for program load, TX bytes, and RX bytes
+- Python assembler and cycle-level reference model
+- UART 8-N-1 transmit and receive as separate loadable programs
+- RTL-to-GDS implementation of commit [`d7de6f3`](https://github.com/abhictrl/protocol-emulator-asic/commit/d7de6f34cf7723a827993e2518d12804e41f8536)
+
+A host loads a 66-byte image: two divider bytes, then 32 little-endian instructions. Execution starts after the 66th completed handshake. Later host bytes enter a one-byte TX buffer. Received bytes leave through a four-phase RX handshake. SPI, I2C, and other protocol programs are not implemented.
+
+## Current physical layout
+
+These figures are Tiny Tapeout `gds_render` output from [GitHub Actions run 52067725208](https://github.com/abhictrl/protocol-emulator-asic/actions/runs/52067725208) for commit `d7de6f3`. The active logic occupies the upper-left region of the 8x4 floorplan. The remaining area is unused fill. No functional-block labels are drawn on the layout.
+
+![Programmable pin-engine layout, commit d7de6f3](docs/img/gds_d7de6f3_8x4_full.png)
+
+![Active logic region of the programmable pin-engine layout, commit d7de6f3](docs/img/gds_d7de6f3_8x4_logic.png)
+
+Historical fixed-function UART renders from commit `3177731` remain in [`docs/img/gds.png`](docs/img/gds.png) and [`docs/img/gds_logic.png`](docs/img/gds_logic.png).
 
 ## Architecture
 
-The diagram below is the currently integrated H6 design. `uart_tx` is a separate Milestone 1 reference and is not instantiated by the shell. `ui_in` carries bundled program-load bytes during loading and bundled TX bytes during execution. `uo_out` carries the registered engine RX byte, and `uio[6]` is the registered RX valid output.
+The Tiny Tapeout shell contains the pin engine, shared reset and CDC, and the load, TX, and RX controllers. `uart_tx` is a separate fixed-function reference and is not instantiated by the shell. A detailed diagram of the implemented data flow is in [docs/architecture.md](docs/architecture.md).
 
 ```mermaid
-flowchart TB
+flowchart LR
   host["External host"]
-  pads["Protocol pins uio[5:2]"]
 
-  subgraph tt ["Tiny Tapeout shell"]
-    cdc["host_cdc"]
-    load["host_load_ctrl"]
-    tx["host_tx_ctrl"]
-    rx["host_rx_ctrl"]
-    sync["2-flop protocol-pin synchronizer"]
-
+  subgraph chip ["tt_um_abhictrl_protocol_emulator"]
+    cdc["Reset and CDC"]
+    load["Program load"]
+    tx["One-byte TX buffer"]
+    rx["RX handshake"]
     subgraph engine ["Pin engine"]
-      imem["32 × 16 instruction memory"]
+      mem["32 x 16 instruction memory"]
       div["Clock divider"]
-      exec["Preview / execute / commit"]
-      regs["pins and pindirs"]
+      exec["Instruction execution"]
     end
+    pins["Protocol pins 0-3"]
+    sync["Pin synchronizer"]
   end
 
-  host -->|"load_req / tx_req / rx_ack"| cdc
-  host -->|"bundled ui_in data"| div
-  host -->|"bundled ui_in data"| imem
-  host -->|"bundled ui_in data"| tx
-  cdc -->|"rst_n_int, req_sync, host_ready"| load
-  cdc -->|"rst_n_int, req_sync, host_ready"| tx
-  cdc -->|"rst_n_int, rx_ack_sync, host_ready"| rx
-  cdc -->|"rst_n_int"| exec
+  host -->|"ui_in load bytes"| mem
+  host -->|"ui_in load bytes"| div
+  host -->|"ui_in TX bytes"| tx
+  host <-->|"four-phase control"| cdc
+  cdc --> load
+  cdc --> tx
+  cdc --> rx
+  load -->|"write strobe"| mem
   load -->|"write strobe"| div
-  load -->|"write strobe"| imem
-  engine -->|"load_complete"| load
-  load -->|"internal run"| exec
-  load -->|"internal run"| tx
-  load -->|"internal run"| rx
-  tx -->|"tx_accept"| load
-  tx -->|"tx_data, tx_full"| exec
-  exec -->|"din_consume"| tx
-  exec -->|"rx_data, occupancy, rx_read_accept"| rx
-  rx -->|"rx_read"| exec
-  rx -->|"rx_valid"| host
-  exec -->|"rx_data"| host
-  load -->|"host_ack"| host
-  imem --> exec
+  load -->|"run"| exec
+  tx -->|"pull data"| exec
+  mem --> exec
   div --> exec
-  exec --> regs
-  regs --> pads
-  pads --> sync
+  exec --> pins
+  pins --> sync
   sync --> exec
+  exec -->|"push byte"| rx
+  rx -->|"uo_out and rx_valid"| host
+  pins <-->|"protocol wires"| host
 ```
 
-Internal `pio_sm` `pins`, `pindirs`, and `pin_in` are four bits. The shell exposes protocol pins 0–3 on `uio[5:2]`. Handshake pins stay isolated from the pin engine.
+Protocol pins 0–3 occupy `uio[5:2]`. Handshake pins stay isolated from the pin engine. Host GPIO is asynchronous to `clk`. The shell synchronizes `load_req`/`tx_req`, `rx_ack`, and the four protocol-pin inputs.
+
+## Programmability and instruction set
+
+Each instruction is 16 bits. The engine has a program counter, an 8-bit scratch register, an output shift register, an input shift register, pin values, and pin output enables.
+
+| Opcode | Role |
+| --- | --- |
+| `jmp` | Unconditional jump, `x==0`, `x--`, or `jmp pin` |
+| `set` | Write pins, pin directions, scratch `x`, one pin, or one direction |
+| `out` | Shift one bit from the output shift register onto pin 0 |
+| `pull` | Load a host TX byte, or stall until one is available |
+| `in` | Sample one protocol pin into the input shift register |
+| `push` | Publish the input shift register, or stall until the host retires the previous byte |
+| `wait` | Stall until a selected pin matches the requested level |
+
+A programmed divider sets the number of 50 MHz clocks in one instruction tick. Scheduling instructions can hold their result for additional ticks. The assembler rejects out-of-range pin indexes, masks, addresses, and oversized programs. Details: [docs/isa.md](docs/isa.md).
+
+```sh
+python3 sw/pio_model.py --assemble sw/uart_tx.asm --divider 434
+python3 sw/pio_model.py --assemble sw/uart_rx.asm --divider 14
+```
+
+## Protocol demonstrations
+
+UART transmit and UART receive are separate 8-N-1 programs. Reloading the other program requires reset. There is no dedicated UART block in the hardened shell.
+
+| Program | Pin use | Divider examples | Status |
+| --- | --- | --- | --- |
+| [sw/uart_tx.asm](sw/uart_tx.asm) | Pin 0 driven as UART TX | 434 for 115200 baud at 50 MHz | RTL, local cocotb, and gate-level cocotb |
+| [sw/uart_rx.asm](sw/uart_rx.asm) | Pin 0 sampled as UART RX | 14, 28, and 168 for 115200, 57600, and 9600 baud | RTL, local cocotb, and gate-level cocotb |
+
+Invalid receive frames are discarded. There is no framing-error status bit. The receive program uses single-point sampling and a one-byte host-visible store. Details: [docs/uart_tx.md](docs/uart_tx.md) for the fixed-function reference, and [docs/uart_rx.md](docs/uart_rx.md) for the loadable receiver.
+
+The waveform below is drawn from gate-level `uio_out[2]` samples in the same Actions run. Mid-bit samples decode start, data `0x5A` LSB first, and stop. One bit is 434 clocks at 50 MHz.
+
+![Gate-level UART transmit frame for byte 0x5A](docs/img/uart_tx_gls_d7de6f3.svg)
 
 ## Hardware specifications
 
@@ -82,48 +120,55 @@ Internal `pio_sm` `pins`, `pindirs`, and `pin_in` are four bits. The shell expos
 | Protocol pins | 4 (`uio[5:2]`) |
 | TX buffer | 1 byte |
 | RX buffer | 1 byte, existing engine store |
+| Host interface | Asynchronous four-phase load, TX, and RX |
 | Clock domains | One internal clock |
 
-## Implemented capabilities
+Pin roles after reset: `ui_in[7:0]` carries load or TX data, `uio[0]` is the request input, `uio[1]` is the shared acknowledge, `uio[6]` is RX valid, `uio[7]` is RX acknowledge, and `uo_out[7:0]` is the received byte. Reset drives `uio_oe = 8'h42`.
 
-- Custom 16-bit instruction set with jumps, set, shift, pull, input sampling, push, and wait
-- Reloadable instruction memory and programmable divider
-- Instruction preview at divider ≥ 2, with tick-based commit and speculative rollback if `pull` has no byte; divider 1 and the divider-zero fallback execute directly without preview
-- Programmable pin values and output enables
-- Synchronized protocol-pin sampling on the bonded pins 0–3
-- Four-phase program loading and automatic execution after the 66th completed handshake
-- One-byte TX buffer with four-phase accept, shared registered acknowledge, and engine consume on `pull`
-- Four-phase RX handshake using the existing engine byte, registered `rx_valid`, and synchronized `rx_ack`
-- Python assembler and cycle-level reference model
-- Standalone fixed-function UART transmitter used as the Milestone 1 reference
-- Standalone `pio_sm` UART transmit and receive primitives
+## Verification methodology
 
-Integrated UART transmission and UART reception through the shell are locally verified. The RX handshake is locally verified with directed pin and engine tests. Four-bit pin migration is locally verified with assembler, engine, shell, and differential tests. Invalid UART frames are discarded without a framing-error status. Physical sign-off for the H6 working tree is pending.
+Verification is directed simulation plus a cycle-level comparison against the Python model. Check counts are not coverage metrics, formal proof, or exhaustive verification.
 
-## Verification
-
-Local simulation is directed and cycle-compared. Check counts are not coverage metrics, formal proof, or exhaustive verification.
-
-| Check | Latest local result |
+| Check | Result |
 | --- | --- |
-| `make verify` | Pass: UART, H6 shell, engine UART, 134 pin checks, 6162 model/RTL clocks, assembler/model including UART RX |
-| Standalone CDC bench | 158 checks, 0 errors |
-| Standalone load integration | 1714 checks, 0 errors; 66 strobes, 66 stores, 66 completed handshakes |
-| H4 TX integration bench | 185 checks, 0 errors |
-| H5 RX integration bench | 364 checks, 0 errors |
-| H6 pin bench | 134 checks, 0 errors |
-| Cocotb H6 shell regression | 19 passing tests, including UART RX U01–U10 |
-| H6 directed host-interface tests | 18 passing tests, including D09, D11, D13 and RX cases |
+| Local `make verify` | UART, shell, engine, pin, and differential benches recorded in [docs/verification.md](docs/verification.md) |
+| Local cocotb RTL | 19 shell tests, including UART RX U01–U10 |
+| Directed host-interface tests | 18 tests covering load, TX, RX, and reset cases |
+| Gate-level cocotb, run 52067725208 | 19/19 tests passed |
 
-Details: [docs/verification.md](docs/verification.md).
+The gate-level regression uses the same cocotb suite as RTL CI, including UART transmit frames and UART receive cases U01–U10. Local Icarus and Yosys runs were not repeated in this documentation refresh. Dedicated CDC and asynchronous-interface timing review remain pending.
 
-## Physical implementation
+## Physical implementation and measured results
 
-The GDS images in `docs/img/` are historical renders of the fixed-function UART harden at `3177731`. They are not the current programmable-engine layout.
+Commit [`d7de6f34cf7723a827993e2518d12804e41f8536`](https://github.com/abhictrl/protocol-emulator-asic/commit/d7de6f34cf7723a827993e2518d12804e41f8536) completed the Tiny Tapeout 8x4 flow in [GitHub Actions run 52067725208](https://github.com/abhictrl/protocol-emulator-asic/actions/runs/52067725208). Jobs `gds`, `precheck`, `gl_test`, and `viewer` passed. The downloaded artifacts identify the same commit and workflow URL.
 
-![Fixed-function UART floorplan from revision 3177731](docs/img/gds.png)
+| Item | Measured result |
+| --- | --- |
+| Target clock | 50 MHz (`create_clock` period 20 ns) |
+| Worst setup slack | +0.5951 ns |
+| Worst hold slack | +0.1844 ns |
+| Setup and hold violations | 0 |
+| Standard cells | 6,523 |
+| Standard-cell area | 103,265 µm² |
+| Utilization | 8.547% |
+| Core area | 1,208,170 µm² |
+| Die area | 1,225,260 µm² (1724.16 µm × 710.64 µm) |
+| Magic DRC, LVS, antenna | Pass |
+| Tiny Tapeout precheck | Pass |
+| Gate-level cocotb | 19/19 passed |
 
-Revision `754b74d` later passed 8x4 GDS, precheck, gate-level simulation, and the layout viewer for the earlier pin engine. Those historical results do not cover the H6 working tree. Timing, area, and power for H6 are unverified. H6 GDS, timing closure, CDC sign-off and gate-level simulation remain pending.
+Standard-cell area is the placed logic area. Core area and die area are the floorplan areas and are much larger because utilization is 8.547%. These figures are not interchangeable.
+
+Remaining limitations from the same reports:
+
+- Two max-fanout violations remain: `clkbuf_0_clk/X` has fanout 16 against a limit of 8, and `fanout292/X` has fanout 9 against a limit of 8.
+- Dedicated CDC and asynchronous host-interface timing review is still pending.
+- There is no silicon validation.
+- No measured power is claimed.
+
+This record is an RTL-to-GDS implementation result. It is not a tapeout submission, fabrication result, complete physical sign-off, or silicon-proven operation.
+
+Earlier physical history is preserved by revision: the fixed-function UART harden at `3177731`, and the earlier pin-engine harden at `754b74d`. Those results do not replace the `d7de6f3` measurements above.
 
 ## Quick start
 
@@ -139,27 +184,39 @@ python3 sw/pio_model.py --assemble sw/uart_tx.asm --divider 434
 python3 sw/pio_model.py --assemble sw/uart_rx.asm --divider 14
 ```
 
-`make verify` runs the default UART, shell, engine, and differential benches. The host CDC, load, TX, and RX benches are isolated targets and are not part of `make verify`.
+`make verify` runs the default UART, shell, engine, pin, differential, and assembler/model checks. The host CDC, load, TX, and RX benches are isolated targets.
 
-## Roadmap
+Cocotb, with Icarus Verilog and `test/requirements.txt` installed:
 
-1. Complete the host interface and pin-map migration
-2. Extend verification
-3. Physical implementation and sign-off for the finished interface
+```sh
+(cd test && make)
+```
 
-SPI and I2C programs remain planned work after the engine and host path are stable.
+The assembler prints 66 hex bytes. Drive those byte values, not the ASCII characters.
+
+## Remaining roadmap
+
+1. SPI and I2C programs on the current engine and host path
+2. Extended verification, including assertions and broader random testing
+3. Max-fanout cleanup
+4. Dedicated CDC and asynchronous-interface timing review
+5. Submission packaging, including Pmod notes and the owner’s AI-usage disclosure
+
+The four-bit protocol-pin datapath is implemented. Complete physical sign-off, fabrication, and silicon validation remain outside the current evidence.
 
 ## Documentation
 
 | Document | Contents |
 | --- | --- |
 | [docs/README.md](docs/README.md) | Documentation index |
-| [docs/isa.md](docs/isa.md) | Instruction set, UART program, H5 host load, TX and RX |
-| [docs/HOST_INTERFACE_SPEC.md](docs/HOST_INTERFACE_SPEC.md) | Selected host-interface direction |
+| [docs/architecture.md](docs/architecture.md) | Implemented architecture and data flow |
+| [docs/isa.md](docs/isa.md) | Instruction set, assembler, and host load contract |
+| [docs/HOST_INTERFACE_SPEC.md](docs/HOST_INTERFACE_SPEC.md) | Host-interface specification |
 | [docs/DESIGN_DECISIONS.md](docs/DESIGN_DECISIONS.md) | Host-interface design records |
 | [docs/verification.md](docs/verification.md) | Benches, commands, and evidence |
 | [docs/milestones.md](docs/milestones.md) | Milestone checklist and physical history |
-| [docs/uart_tx.md](docs/uart_tx.md) | Fixed-function UART transmitter |
+| [docs/uart_tx.md](docs/uart_tx.md) | Fixed-function UART transmitter reference |
 | [docs/uart_rx.md](docs/uart_rx.md) | Loadable UART receive program |
 | [docs/competition.md](docs/competition.md) | Competition constraints |
-| [docs/context/](docs/context/) | 2026-12-24 architectural audit |
+| [docs/info.md](docs/info.md) | Tiny Tapeout datasheet text |
+| [docs/context/](docs/context/) | 2026-12-24 architectural audit; historical, not the current status page |

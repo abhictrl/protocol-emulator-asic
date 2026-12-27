@@ -11,11 +11,11 @@ You can also include images in this folder and reference them in the markdown. E
 
 This project is an entry for the Jane Street Protocol Emulator ASIC competition targeting the IHP 130nm CMOS5L process on an 8x4 Tiny Tapeout tile allocation.
 
-The top-level (`tt_um_abhictrl_protocol_emulator`) is one pin state machine with an integrated H6 program-load, TX, RX, and four-bit protocol-pin path. After reset and startup qualification, the host writes a 16-bit clock divider and 32 instructions on `ui_in` using a four-phase handshake on `uio[0]` (`load_req`) and `uio[1]` (`load_ack`). The stream is `clk_div`, then 32 instructions, low byte first. Execution starts automatically after the 66th handshake completes. Later requests use the same pins as `tx_req` and `tx_ack`. An accepted TX byte is stored in a one-byte buffer and presented to `pull`. A received byte is presented on `uo_out` with registered `rx_valid` on `uio[6]`. `rst_n` clears that memory, the TX buffer, and the RX handshake.
+The top-level (`tt_um_abhictrl_protocol_emulator`) is one pin state machine with an integrated program-load, TX, RX, and four-bit protocol-pin path. After reset and startup qualification, the host writes a 16-bit clock divider and 32 instructions on `ui_in` using a four-phase handshake on `uio[0]` (`load_req`) and `uio[1]` (`load_ack`). The stream is `clk_div`, then 32 instructions, low byte first. Execution starts automatically after the 66th handshake completes. Later requests use the same pins as `tx_req` and `tx_ack`. An accepted TX byte is stored in a one-byte buffer and presented to `pull`. A received byte is presented on `uo_out` with registered `rx_valid` on `uio[6]`. `rst_n` clears that memory, the TX buffer, and the RX handshake.
 
-Protocol pins 0..3 are `uio[5:2]`. `uio[0]` and `uio[7]` stay inputs. `uio[1]` and `uio[6]` are ASIC outputs. UART transmit and the loadable UART receive program are locally verified on the integrated shell. The RX handshake is locally verified with directed tests. UART TX and UART RX are separate images. Invalid receive frames are discarded without a status flag.
+Protocol pins 0..3 are `uio[5:2]`. `uio[0]` and `uio[7]` stay inputs. `uio[1]` and `uio[6]` are ASIC outputs. UART transmit and the loadable UART receive program have passed RTL simulation and gate-level cocotb on the integrated shell. UART TX and UART RX are separate images. Invalid receive frames are discarded without a status flag.
 
-Internal `pio_sm` pins are four bits. Protocol pins 0–3 are bonded to `uio[5:2]`. Handshake pins remain isolated from the pin engine.
+Internal `pio_sm` pins are four bits. Protocol pins 0–3 are bonded to `uio[5:2]`. Handshake pins remain isolated from the pin engine. Physical measurements for commit `d7de6f3` are in the root README. This datasheet does not claim silicon validation.
 
 ## How to test
 
@@ -28,4 +28,4 @@ Internal `pio_sm` pins are four bits. Protocol pins 0–3 are bonded to `uio[5:2
 
 ## External hardware
 
-None required for H6 pin observation. Future UART, I2C, and SPI programs will document adapters and any open-drain pull-up resistors on a Pmod.
+None required for protocol-pin observation. UART, I2C, and SPI adapters, including any open-drain pull-up resistors on a Pmod, remain to be documented.
