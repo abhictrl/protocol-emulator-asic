@@ -1,12 +1,12 @@
 # SPDX-FileCopyrightText: © 2026 Abhishek Rana
 # SPDX-License-Identifier: Apache-2.0
 
-"""Default Tiny Tapeout cocotb regression for the H4 shell.
+"""Default Tiny Tapeout cocotb regression for the H5 shell.
 
 These tests use only external pins so they remain usable for later
-gate-level simulation. Receive-readback coverage is preserved in
-test_legacy_runtime.py and deferred to H5. Standalone pio_sm benches
-continue to check engine UART and receive behaviors.
+gate-level simulation. Pre-redesign receive-readback coverage remains
+preserved in test_legacy_runtime.py. Standalone pio_sm benches continue
+to check engine UART and receive behaviors.
 """
 
 from __future__ import annotations
@@ -438,3 +438,25 @@ async def test_uart_divider_434_and_reset_recovery(dut):
     await collect_uart_frame(dut, 0x3C, 434)
     await tx_task
     check_host_contract(dut)
+
+
+@cocotb.test()
+async def test_rx_handshake_readback(dut):
+    """External RX handshake presents sampled data and completes four-phase."""
+    await start_clock(dut)
+    driver = await reset_and_startup(dut)
+    source = "set x, 7\nloop:\nin pin 0\njmp x--, loop\npush\njmp 0\n"
+    dut.uio_in.value = int(dut.uio_in.value) | 0x04
+    await driver.load_image(image_from_source(source, 8))
+    for _ in range(400):
+        await FallingEdge(dut.clk)
+        if int(dut.uio_out.value) & 0x40:
+            break
+    else:
+        raise AssertionError("rx_valid missing for first payload; " + snapshot(dut))
+    dut.uio_in.value = int(dut.uio_in.value) & ~0x04
+    payload = await driver.rx_byte()
+    assert payload == 0xFF, snapshot(dut)
+    assert int(dut.uio_out.value) & 0x40 == 0, snapshot(dut)
+    payload = await driver.rx_byte()
+    assert payload == 0x00, snapshot(dut)

@@ -38,6 +38,7 @@ module host_load_ctrl_tb;
     logic [7:0] isr;
     logic [7:0] rx_data;
     logic       rx_valid;
+    logic       rx_read_accept;
 
     logic [7:0] image [0:IMAGE_BYTES-1];
 
@@ -99,10 +100,12 @@ module host_load_ctrl_tb;
         .isr          (isr),
         .rx_data      (rx_data),
         .rx_valid     (rx_valid),
+        .rx_read_accept(rx_read_accept),
         .load_complete(load_complete)
     );
 
-    wire _unused = &{din_ready, din_consume, isr, rx_data, rx_valid, rx_ack_sync, 1'b0};
+    wire _unused = &{din_ready, din_consume, isr, rx_data, rx_valid, rx_read_accept,
+                     rx_ack_sync, 1'b0};
 
     initial clk = 1'b0;
     always #(CLK_NS/2) clk <= ~clk;

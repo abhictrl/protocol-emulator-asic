@@ -1,10 +1,9 @@
 `timescale 1ns/1ps
 
 // tt_um_tb.sv
-// H4 shell bench. Loads programs through the four-phase host pins,
-// checks observable protocol-pin execution, and checks TX acceptance
-// plus UART frames on uio[2]. RX handshake coverage remains deferred
-// to H5. Receive engine behavior remains in the standalone pio_sm benches.
+// H5 shell bench. Loads programs through the four-phase host pins,
+// checks observable protocol-pin execution, TX acceptance, UART frames
+// on uio[2], and the external RX handshake on uo_out and uio[6]/uio[7].
 
 module tt_um_tb;
 
@@ -44,7 +43,7 @@ module tt_um_tb;
     always #(CLK_NS/2) clk <= ~clk;
 
     initial begin
-        #(30ms);
+        #(40ms);
         $fatal(1, "Watchdog timeout at %0t", $time);
     end
 
@@ -67,7 +66,7 @@ module tt_um_tb;
     endtask
 
     task automatic check_host_contract(input string tag);
-        check(uo_out == 8'h00, {tag, " uo_out reserved zero"});
+        check(uo_out == 8'h00, {tag, " uo_out remains zero before any RX byte"});
         check(uio_out[6] == 1'b0, {tag, " rx_valid remains zero"});
         check(uio_oe[0] == 1'b0, {tag, " uio[0] never driven"});
         check(uio_oe[7] == 1'b0, {tag, " uio[7] never driven"});
@@ -225,7 +224,7 @@ module tt_um_tb;
         uio_in = 8'h00;
 
         $display("==============================================");
-        $display(" tt shell H4 host load and TX");
+        $display(" tt shell H5 host load, TX and RX");
         $display("==============================================");
 
         apply_reset();
@@ -437,6 +436,241 @@ module tt_um_tb;
         check(uio_out[1] == 1'b1, "refill acknowledged after consume");
         uio_in[0] = 1'b0;
         wait_ack(1'b0);
+
+        // H5 RX handshake through external pins. These programs sample
+        // protocol pin 0, so a held pin level produces 0xFF or 0x00.
+        apply_reset();
+        release_and_startup();
+        check(uo_out == 8'h00, "R01 uo_out zero after reset");
+        check(uio_out[6] == 1'b0, "R01 rx_valid zero after reset");
+        begin
+            logic [7:0] rx_image [0:NBYTES-1];
+            int unsigned guard;
+            logic [7:0] sampled;
+            rx_image[0] = 8'h08;
+            rx_image[1] = 8'h00;
+            rx_image[2] = 8'h47; rx_image[3] = 8'h20; // set x, 7
+            rx_image[4] = 8'h00; rx_image[5] = 8'h80; // in pin 0
+            rx_image[6] = 8'h41; rx_image[7] = 8'h00; // jmp x--, 1
+            rx_image[8] = 8'h00; rx_image[9] = 8'hA0; // push
+            rx_image[10] = 8'h00; rx_image[11] = 8'h00; // jmp 0
+            for (int i = 12; i < NBYTES; i++) rx_image[i] = 8'h00;
+
+            uio_in[2] = 1'b1; // protocol pin 0 high
+            for (int i = 0; i < 65; i++) load_byte(rx_image[i]);
+            wait_clks(20);
+            check(uio_out[6] == 1'b0, "R02 RX inactive before execution");
+            check(uo_out == 8'h00, "R02 uo_out idle before execution");
+            load_byte(rx_image[65]);
+
+            guard = 0;
+            while (uo_out !== 8'hFF) begin
+                @(negedge clk);
+                check(uio_out[6] == 1'b0, "R03 valid low while first payload appears");
+                guard++;
+                if (guard > 400) $fatal(1, "R03 payload timeout");
+            end
+            check(uio_out[6] == 1'b0, "R03 preparation keeps valid low");
+            sampled = uo_out;
+            @(negedge clk);
+            check(uo_out == sampled, "R03 data stable for the preparation clock");
+            guard = 0;
+            while (uio_out[6] !== 1'b1) begin
+                @(negedge clk);
+                check(uo_out == 8'hFF, "R03 data stable before valid");
+                guard++;
+                if (guard > 8) $fatal(1, "R03 valid timeout");
+            end
+            check(uo_out == 8'hFF, "R03 payload presented with valid");
+            // Arm the next sampled byte before the following sample loop.
+            uio_in[2] = 1'b0;
+
+            wait_clks(6);
+            check(uio_out[6] == 1'b1, "R04 valid held during delayed acknowledge");
+            check(uo_out == 8'hFF, "R04 data stable during delayed acknowledge");
+            #(3);
+            uio_in[7] = 1'b1;
+            wait_clks(1);
+            guard = 0;
+            while (uio_out[6] !== 1'b0) begin
+                @(negedge clk);
+                guard++;
+                if (guard > 12) $fatal(1, "R04 valid drop timeout");
+            end
+            check(uo_out == 8'hFF, "R04 data held after valid withdrawal");
+            wait_clks(8);
+            check(uio_out[6] == 1'b0, "R06 valid stays low while ack held");
+            check(uo_out == 8'hFF, "R06 payload held while ack held");
+            wait_clks(160);
+            check(uo_out == 8'hFF, "R07 blocked push did not overwrite presented data");
+            uio_in[7] = 1'b0;
+
+            // After ack falls, the unread engine byte can retire and the
+            // waiting push can replace it with 0x00.
+            guard = 0;
+            while (uo_out !== 8'h00) begin
+                @(negedge clk);
+                guard++;
+                if (guard > 400) $fatal(1, "R08 replacement timeout");
+            end
+            check(uio_out[6] == 1'b0, "R08 replacement prepares with valid low");
+            guard = 0;
+            while (uio_out[6] !== 1'b1) begin
+                @(negedge clk);
+                check(uo_out == 8'h00, "R08 replacement data stable before valid");
+                guard++;
+                if (guard > 8) $fatal(1, "R08 valid timeout");
+            end
+            #(3);
+            uio_in[7] = 1'b1;
+            guard = 0;
+            while (uio_out[6] !== 1'b0) begin
+                @(negedge clk);
+                guard++;
+                if (guard > 12) $fatal(1, "R08 valid drop timeout");
+            end
+            uio_in[7] = 1'b0;
+            uio_in[2] = 1'b1;
+
+            // Identical consecutive payloads with pin 0 held high again.
+            guard = 0;
+            while (!((uio_out[6] === 1'b1) && (uo_out === 8'hFF))) begin
+                @(negedge clk);
+                guard++;
+                if (guard > 400) $fatal(1, "R09 first identical payload timeout");
+            end
+            #(3);
+            uio_in[7] = 1'b1;
+            guard = 0;
+            while (uio_out[6] !== 1'b0) begin
+                @(negedge clk);
+                guard++;
+                if (guard > 12) $fatal(1, "R09 first valid drop timeout");
+            end
+            uio_in[7] = 1'b0;
+            guard = 0;
+            while (uio_out[6] !== 1'b1) begin
+                @(negedge clk);
+                guard++;
+                if (guard > 400) $fatal(1, "R09 second identical payload timeout");
+            end
+            check(uo_out == 8'hFF, "R09 second identical payload value");
+            #(3);
+            uio_in[7] = 1'b1;
+            guard = 0;
+            while (uio_out[6] !== 1'b0) begin
+                @(negedge clk);
+                guard++;
+                if (guard > 12) $fatal(1, "R09 second valid drop timeout");
+            end
+            uio_in[7] = 1'b0;
+        end
+
+        // Divider 434: valid withdrawal must not wait for an instruction tick.
+        apply_reset();
+        release_and_startup();
+        begin
+            logic [7:0] rx_image [0:NBYTES-1];
+            int unsigned guard;
+            int unsigned clocks;
+            rx_image[0] = 8'hB2;
+            rx_image[1] = 8'h01;
+            rx_image[2] = 8'h47; rx_image[3] = 8'h20;
+            rx_image[4] = 8'h00; rx_image[5] = 8'h80;
+            rx_image[6] = 8'h41; rx_image[7] = 8'h00;
+            rx_image[8] = 8'h00; rx_image[9] = 8'hA0;
+            rx_image[10] = 8'h00; rx_image[11] = 8'h00;
+            for (int i = 12; i < NBYTES; i++) rx_image[i] = 8'h00;
+            uio_in[2] = 1'b1;
+            load_image(rx_image);
+            guard = 0;
+            while (uio_out[6] !== 1'b1) begin
+                @(negedge clk);
+                guard++;
+                if (guard > 20000) $fatal(1, "R05 divider 434 valid timeout");
+            end
+            check(uo_out == 8'hFF, "R05 divider 434 payload");
+            #(3);
+            uio_in[7] = 1'b1;
+            clocks = 0;
+            while (uio_out[6] !== 1'b0) begin
+                @(negedge clk);
+                clocks++;
+                if (clocks > 12) $fatal(1, "R05 valid waited for divider-434 tick");
+            end
+            check(clocks <= 12, "R05 divider-independent valid withdrawal");
+            uio_in[7] = 1'b0;
+        end
+
+        // Reset abort while RX valid is high.
+        apply_reset();
+        release_and_startup();
+        begin
+            logic [7:0] rx_image [0:NBYTES-1];
+            int unsigned guard;
+            rx_image[0] = 8'h04;
+            rx_image[1] = 8'h00;
+            rx_image[2] = 8'h47; rx_image[3] = 8'h20;
+            rx_image[4] = 8'h00; rx_image[5] = 8'h80;
+            rx_image[6] = 8'h41; rx_image[7] = 8'h00;
+            rx_image[8] = 8'h00; rx_image[9] = 8'hA0;
+            rx_image[10] = 8'h00; rx_image[11] = 8'h00;
+            for (int i = 12; i < NBYTES; i++) rx_image[i] = 8'h00;
+            uio_in[2] = 1'b1;
+            load_image(rx_image);
+            guard = 0;
+            while (uio_out[6] !== 1'b1) begin
+                @(negedge clk);
+                guard++;
+                if (guard > 400) $fatal(1, "R10 valid timeout before reset");
+            end
+            apply_reset();
+            check(uio_out[6] == 1'b0, "R10 reset clears rx_valid");
+            check(uo_out == 8'h00, "R10 reset clears uo_out");
+        end
+
+        // TX accept while RX is blocked, then RX completion while TX
+        // request remains outstanding.
+        release_and_startup();
+        begin
+            logic [7:0] rx_tx_image [0:NBYTES-1];
+            int unsigned guard;
+            rx_tx_image[0] = 8'h02;
+            rx_tx_image[1] = 8'h00;
+            rx_tx_image[2] = 8'h47; rx_tx_image[3] = 8'h20; // set x, 7
+            rx_tx_image[4] = 8'h00; rx_tx_image[5] = 8'h80; // in pin 0
+            rx_tx_image[6] = 8'h41; rx_tx_image[7] = 8'h00; // jmp x--, 1
+            rx_tx_image[8] = 8'h00; rx_tx_image[9] = 8'hA0; // push
+            rx_tx_image[10] = 8'h00; rx_tx_image[11] = 8'h60; // pull
+            rx_tx_image[12] = 8'h03; rx_tx_image[13] = 8'h00; // jmp 3
+            for (int i = 14; i < NBYTES; i++) rx_tx_image[i] = 8'h00;
+            uio_in[2] = 1'b1;
+            load_image(rx_tx_image);
+            guard = 0;
+            while (uio_out[6] !== 1'b1) begin
+                @(negedge clk);
+                guard++;
+                if (guard > 200) $fatal(1, "R11 RX valid timeout");
+            end
+            ui_in = 8'hD4;
+            #(3);
+            uio_in[0] = 1'b1;
+            wait_ack(1'b1);
+            check(uio_out[6] == 1'b1, "R11 RX valid remains while TX accepted");
+            check(uo_out == 8'hFF, "R11 RX payload unchanged by TX accept");
+            #(3);
+            uio_in[7] = 1'b1;
+            guard = 0;
+            while (uio_out[6] !== 1'b0) begin
+                @(negedge clk);
+                guard++;
+                if (guard > 12) $fatal(1, "R11 RX valid drop timeout");
+            end
+            check(uio_out[1] == 1'b1, "R11 TX acknowledge remains while RX completes");
+            uio_in[7] = 1'b0;
+            uio_in[0] = 1'b0;
+            wait_ack(1'b0);
+        end
 
         $display(" checks: %0d", checks);
         $display(" errors: %0d", errors);

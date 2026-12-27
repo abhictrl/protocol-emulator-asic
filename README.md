@@ -1,6 +1,6 @@
 # Protocol Emulator ASIC
 
-Programmable pin-engine ASIC for serial protocol emulation. A host loads a 66-byte program image: a two-byte divider stored in the divider register, then 64 instruction bytes stored in the 32-word memory. The engine then drives and samples protocol pins under that programmable clock divider. After execution starts, later host bytes enter a one-byte TX buffer. UART transmission is locally verified on the integrated shell and on the standalone engine. SPI, I2C, and other protocol programs are not implemented.
+Programmable pin-engine ASIC for serial protocol emulation. A host loads a 66-byte program image: a two-byte divider stored in the divider register, then 64 instruction bytes stored in the 32-word memory. The engine then drives and samples protocol pins under that programmable clock divider. After execution starts, later host bytes enter a one-byte TX buffer, and received bytes leave through a four-phase RX handshake. UART transmission is locally verified on the integrated shell and on the standalone engine. SPI, I2C, and other protocol programs are not implemented.
 
 This repository is a Jane Street ASIC competition entry targeting Tiny Tapeout IHP SG13CMOS5L, 8x4 tiles, 50 MHz.
 
@@ -8,14 +8,14 @@ This repository is a Jane Street ASIC competition entry targeting Tiny Tapeout I
 
 | Area | Status |
 | --- | --- |
-| Integrated chip | Pin engine in the Tiny Tapeout shell. H4 four-phase program loading and one-byte TX buffering are integrated. The RX handshake is not. |
+| Integrated chip | Pin engine in the Tiny Tapeout shell. H5 four-phase program loading, one-byte TX buffering, and the RX handshake are integrated. |
 | Demonstrated program | UART 8-N-1 transmit at divider 434, 50 MHz, 115207.4 baud, locally verified on the integrated shell and on the standalone engine. |
-| Host path | Shared reset/CDC, four-phase load handshake, automatic execution after the 66th completed handshake, and four-phase TX accept into a one-byte buffer. |
-| Physical implementation | Previous engine revision `754b74d` closed the 8x4 GDS, precheck, and gate-level flow. The H4 working tree has no new physical result. |
+| Host path | Shared reset/CDC, four-phase load handshake, automatic execution after the 66th completed handshake, four-phase TX accept into a one-byte buffer, and four-phase RX presentation from the existing engine byte. |
+| Physical implementation | Previous engine revision `754b74d` closed the 8x4 GDS, precheck, and gate-level flow. The H5 working tree has no new physical result. |
 
 ## Architecture
 
-The diagram below is the currently integrated H4 design. `uart_tx` is a separate Milestone 1 reference and is not instantiated by the shell. `ui_in` carries bundled program-load bytes during loading and bundled TX bytes during execution. `uo_out` and `uio[6]` stay reserved and inactive until the RX handshake.
+The diagram below is the currently integrated H5 design. `uart_tx` is a separate Milestone 1 reference and is not instantiated by the shell. `ui_in` carries bundled program-load bytes during loading and bundled TX bytes during execution. `uo_out` carries the registered engine RX byte, and `uio[6]` is the registered RX valid output.
 
 ```mermaid
 flowchart TB
@@ -26,6 +26,7 @@ flowchart TB
     cdc["host_cdc"]
     load["host_load_ctrl"]
     tx["host_tx_ctrl"]
+    rx["host_rx_ctrl"]
     sync["2-flop protocol-pin synchronizer"]
 
     subgraph engine ["Pin engine"]
@@ -42,15 +43,21 @@ flowchart TB
   host -->|"bundled ui_in data"| tx
   cdc -->|"rst_n_int, req_sync, host_ready"| load
   cdc -->|"rst_n_int, req_sync, host_ready"| tx
+  cdc -->|"rst_n_int, rx_ack_sync, host_ready"| rx
   cdc -->|"rst_n_int"| exec
   load -->|"write strobe"| div
   load -->|"write strobe"| imem
   engine -->|"load_complete"| load
   load -->|"internal run"| exec
   load -->|"internal run"| tx
+  load -->|"internal run"| rx
   tx -->|"tx_accept"| load
   tx -->|"tx_data, tx_full"| exec
   exec -->|"din_consume"| tx
+  exec -->|"rx_data, occupancy, rx_read_accept"| rx
+  rx -->|"rx_read"| exec
+  rx -->|"rx_valid"| host
+  exec -->|"rx_data"| host
   load -->|"host_ack"| host
   imem --> exec
   div --> exec
@@ -72,8 +79,9 @@ Internal `pio_sm` pins remain five bits until H6. The shell exposes only protoco
 | Instruction width | 16 bits |
 | Instruction memory | 32 words, flop-based |
 | Load image | 66 bytes: 16-bit divider, then 32 little-endian instructions |
-| Protocol pins, H4 shell | 4 (`uio[5:2]`) |
+| Protocol pins, H5 shell | 4 (`uio[5:2]`) |
 | TX buffer | 1 byte |
+| RX buffer | 1 byte, existing engine store |
 | Clock domains | One internal clock |
 
 ## Implemented capabilities
@@ -85,11 +93,12 @@ Internal `pio_sm` pins remain five bits until H6. The shell exposes only protoco
 - Synchronized protocol-pin sampling on the bonded pins 0–3
 - Four-phase program loading and automatic execution after the 66th completed handshake
 - One-byte TX buffer with four-phase accept, shared registered acknowledge, and engine consume on `pull`
+- Four-phase RX handshake using the existing engine byte, registered `rx_valid`, and synchronized `rx_ack`
 - Python assembler and cycle-level reference model
 - Standalone fixed-function UART transmitter used as the Milestone 1 reference
 - Standalone `pio_sm` UART transmit and receive primitives
 
-Receive primitives exist in the engine. Integrated RX handshake and UART receive programs do not. Integrated UART transmission through the shell is locally verified. Physical sign-off for the H4 working tree is pending.
+Integrated UART transmission through the shell is locally verified. The RX handshake is locally verified with directed pin and engine tests. UART receive programs are not implemented. Physical sign-off for the H5 working tree is pending.
 
 ## Verification
 
@@ -97,12 +106,13 @@ Local simulation is directed and cycle-compared. Check counts are not coverage m
 
 | Check | Latest local result |
 | --- | --- |
-| `make verify` | Pass: UART, H4 shell, engine, 4465 model/RTL clocks, assembler/model |
+| `make verify` | Pass: UART, H5 shell, engine, 4465 model/RTL clocks, assembler/model |
 | Standalone CDC bench | 158 checks, 0 errors |
 | Standalone load integration | 1714 checks, 0 errors; 66 strobes, 66 stores, 66 completed handshakes |
-| H4 TX integration bench | 166 checks, 0 errors |
-| Cocotb H4 shell regression | 8 passing tests |
-| H4 directed host-interface tests | 10 passing tests, including D09 |
+| H4 TX integration bench | 185 checks, 0 errors |
+| H5 RX integration bench | 364 checks, 0 errors |
+| Cocotb H5 shell regression | 9 passing tests |
+| H5 directed host-interface tests | 17 passing tests, including D09 and RX cases |
 
 Details: [docs/verification.md](docs/verification.md).
 
@@ -112,7 +122,7 @@ The GDS images in `docs/img/` are historical renders of the fixed-function UART 
 
 ![Fixed-function UART floorplan from revision 3177731](docs/img/gds.png)
 
-Revision `754b74d` later passed 8x4 GDS, precheck, gate-level simulation, and the layout viewer for the earlier pin engine. Those historical results do not cover the H4 working tree. Timing, area, and power for H4 are unverified. H4 GDS, timing closure, CDC sign-off and gate-level simulation remain pending.
+Revision `754b74d` later passed 8x4 GDS, precheck, gate-level simulation, and the layout viewer for the earlier pin engine. Those historical results do not cover the H5 working tree. Timing, area, and power for H5 are unverified. H5 GDS, timing closure, CDC sign-off and gate-level simulation remain pending.
 
 ## Quick start
 
@@ -123,17 +133,17 @@ make verify
 make lint-host-cdc && make sim-host-cdc
 make lint-host-load && make sim-host-load
 make lint-host-tx && make sim-host-tx
+make lint-host-rx && make sim-host-rx
 python3 sw/pio_model.py --assemble sw/uart_tx.asm --divider 434
 ```
 
-`make verify` runs the default UART, shell, engine, and differential benches. The host CDC, load, and TX benches are isolated targets and are not part of `make verify`.
+`make verify` runs the default UART, shell, engine, and differential benches. The host CDC, load, TX, and RX benches are isolated targets and are not part of `make verify`.
 
 ## Roadmap
 
-1. Add the RX handshake
-2. Complete the host interface and pin-map migration
-3. Extend verification
-4. Physical implementation and sign-off for the finished interface
+1. Complete the host interface and pin-map migration
+2. Extend verification
+3. Physical implementation and sign-off for the finished interface
 
 SPI and I2C programs remain planned work after the engine and host path are stable.
 
@@ -142,7 +152,7 @@ SPI and I2C programs remain planned work after the engine and host path are stab
 | Document | Contents |
 | --- | --- |
 | [docs/README.md](docs/README.md) | Documentation index |
-| [docs/isa.md](docs/isa.md) | Instruction set, UART program, H4 host load and TX |
+| [docs/isa.md](docs/isa.md) | Instruction set, UART program, H5 host load, TX and RX |
 | [docs/HOST_INTERFACE_SPEC.md](docs/HOST_INTERFACE_SPEC.md) | Selected host-interface direction |
 | [docs/DESIGN_DECISIONS.md](docs/DESIGN_DECISIONS.md) | Host-interface design records |
 | [docs/verification.md](docs/verification.md) | Benches, commands, and evidence |

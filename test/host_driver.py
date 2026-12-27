@@ -1,8 +1,7 @@
-"""Host driver for the proposed four-phase Tiny Tapeout interface.
+"""Host driver for the four-phase Tiny Tapeout interface.
 
-This driver targets the future pin contract in docs/HOST_INTERFACE_SPEC.md.
-The current RTL does not implement that contract. Existing cocotb tests do
-not import this module.
+This driver targets the pin contract in docs/HOST_INTERFACE_SPEC.md.
+The H5 RTL implements load, TX, and RX on that contract.
 
 The driver generates stimulus only. Handshake observation belongs to
 host_monitor.py. ASIC-driven pins are read from uio_out/uio_oe, matching

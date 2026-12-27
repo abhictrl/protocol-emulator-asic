@@ -2,7 +2,7 @@
 
 Status date: 2026-12-24. These records describe the **selected design direction** for the host-interface redesign. They are pending implementation and verification.
 
-They are not owner-approved signoff. H4 integrates shared reset/CDC, four-phase program loading, and one-byte TX buffering into the Tiny Tapeout shell. The RX handshake and four-bit internal pins remain unimplemented. Historical baseline notes below still describe the earlier pin-input shell.
+They are not owner-approved signoff. H5 integrates shared reset/CDC, four-phase program loading, one-byte TX buffering, and the four-phase RX handshake into the Tiny Tapeout shell. Four-bit internal pins remain unimplemented. Historical baseline notes below still describe the earlier pin-input shell.
 
 H1A refined the H0 proposal using a working architectural direction. Existing architecture pages were not rewritten.
 

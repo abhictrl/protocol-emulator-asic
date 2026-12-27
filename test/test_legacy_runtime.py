@@ -4,9 +4,10 @@
 """Deferred shell tests for runtime RX handshake.
 
 These tests preserve the pre-H3B UART transmit and receive-readback
-intent. UART transmit is now covered by the default H4 regression.
-Receive-readback remains deferred because the RX handshake is H5.
-Restore the receive tests to test/Makefile after that channel exists.
+intent. UART transmit is now covered by the default H5 regression.
+These tests still use the pre-redesign pin-input protocol and are not
+part of the H5 four-phase RX regression. Current RX handshake coverage
+lives in test/test.py and test/host_interface/test_rx.py.
 
 Standalone engine coverage remains in tb/pio_sm_tb.sv and
 tb/pio_trace_tb.sv.

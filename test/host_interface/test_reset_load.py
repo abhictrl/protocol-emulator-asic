@@ -1,4 +1,4 @@
-"""Directed reset, program-load and TX tests for the H4 host-interface shell.
+"""Directed reset, program-load and TX tests for the H5 host-interface shell.
 
 These tests target docs/HOST_INTERFACE_SPEC.md through the Tiny Tapeout
 pins. They do not replace the default regression.

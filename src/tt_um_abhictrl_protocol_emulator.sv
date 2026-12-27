@@ -3,10 +3,10 @@
 // tt_um_abhictrl_protocol_emulator.sv
 // Tiny Tapeout CMOS5L 8x4 shell around the pin state machine.
 //
-// H4 integrates TX buffering on top of the H3B load path.
-// LOAD_UART_IMAGE remains disabled. RX handshake is H5.
-// Internal pio_sm pins remain five bits until H6. Only protocol pins 0-3
-// are bonded. Internal pin 4 cannot drive a host handshake pin.
+// H5 integrates the four-phase RX handshake on top of the H4 load and TX
+// path. LOAD_UART_IMAGE remains disabled. Internal pio_sm pins remain five
+// bits until H6. Only protocol pins 0-3 are bonded. Internal pin 4 cannot
+// drive a host handshake pin.
 //
 // Clock: 50 MHz. Host GPIO is asynchronous to clk.
 //
@@ -15,13 +15,14 @@
 //   uio[0]      asynchronous load/TX request input, never driven
 //   uio[1]      registered shared load/TX acknowledge output
 //   uio[5:2]    protocol pins 3:0
-//   uio[6]      reserved RX valid output, driven zero
+//   uio[6]      registered RX valid output
 //   uio[7]      asynchronous RX acknowledge input, never driven
-//   uo_out[7:0] reserved RX data, driven zero
+//   uo_out[7:0] registered engine RX data
 //
 // Shared rst_n_int is asynchronously asserted and synchronously released.
 // After startup qualification, 66 completed load handshakes start execution.
-// Later requests are TX transactions into the one-byte buffer.
+// Later requests are TX transactions into the one-byte buffer. RX uses the
+// existing engine byte store and synchronized rx_ack.
 
 module tt_um_abhictrl_protocol_emulator (
     input  wire [7:0] ui_in,
@@ -50,6 +51,9 @@ module tt_um_abhictrl_protocol_emulator (
     logic [4:0] pindirs;
     logic [7:0] isr;
     logic [7:0] rx_data;
+    logic       rx_full;
+    logic       rx_read;
+    logic       rx_read_accept;
     logic       rx_valid;
     logic       load_complete;
     logic [3:0] pin_meta;
@@ -93,6 +97,18 @@ module tt_um_abhictrl_protocol_emulator (
         .tx_full    (tx_full)
     );
 
+    host_rx_ctrl u_rx (
+        .clk            (clk),
+        .rst_n_int      (rst_n_int),
+        .host_ready     (host_ready),
+        .run            (run),
+        .rx_full        (rx_full),
+        .rx_ack_sync    (rx_ack_sync),
+        .rx_read_accept (rx_read_accept),
+        .rx_valid       (rx_valid),
+        .rx_read        (rx_read)
+    );
+
     // Resolve protocol pads 0-3 on uio[5:2]. A driven pin reads back its
     // own output. A released pin reads the external level.
     assign pin_pad = (uio_oe[5:2] & uio_out[5:2]) | (~uio_oe[5:2] & uio_in[5:2]);
@@ -110,36 +126,37 @@ module tt_um_abhictrl_protocol_emulator (
     pio_sm #(
         .LOAD_UART_IMAGE(1'b0)
     ) u_pio (
-        .clk           (clk),
-        .rst_n         (rst_n_int),
-        .run           (run),
-        .wr_stb        (load_wr_stb),
-        .wr_data       (ui_in),
-        .din           (tx_data),
-        .din_valid     (tx_full),
-        .pin_in        ({1'b0, pin_sync}),
-        .rx_read       (1'b0),
-        .din_ready     (din_ready),
-        .din_consume   (din_consume),
-        .pins          (pins),
-        .pindirs       (pindirs),
-        .isr           (isr),
-        .rx_data       (rx_data),
-        .rx_valid      (rx_valid),
-        .load_complete (load_complete)
+        .clk            (clk),
+        .rst_n          (rst_n_int),
+        .run            (run),
+        .wr_stb         (load_wr_stb),
+        .wr_data        (ui_in),
+        .din            (tx_data),
+        .din_valid      (tx_full),
+        .pin_in         ({1'b0, pin_sync}),
+        .rx_read        (rx_read),
+        .din_ready      (din_ready),
+        .din_consume    (din_consume),
+        .pins           (pins),
+        .pindirs        (pindirs),
+        .isr            (isr),
+        .rx_data        (rx_data),
+        .rx_valid       (rx_full),
+        .rx_read_accept (rx_read_accept),
+        .load_complete  (load_complete)
     );
 
-    // RX data and RX valid stay inactive until H5. The shared acknowledge
-    // is the registered host_ack output. No second acknowledge source is
-    // combined after that register.
-    assign uo_out  = 8'h00;
-    assign uio_out = {1'b0, 1'b0, pins[3:0], host_ack, 1'b0};
+    // Engine RX data is driven directly. External rx_valid is the
+    // registered handshake output. The shared acknowledge remains the
+    // registered host_ack output.
+    assign uo_out  = rx_data;
+    assign uio_out = {1'b0, rx_valid, pins[3:0], host_ack, 1'b0};
     // uio[1] and uio[6] are always driven. uio[0] and uio[7] are never
     // driven. Protocol enables use only pindirs[3:0]. Reset drives 8'h42.
     assign uio_oe  = {1'b0, 1'b1, pindirs[3:0], 1'b1, 1'b0};
 
-    wire _unused = &{ena, din_ready, isr, rx_data, rx_valid, rx_ack_sync,
-                     pins[4], pindirs[4], uio_in[1], uio_in[6], 1'b0};
+    wire _unused = &{ena, din_ready, isr, pins[4], pindirs[4],
+                     uio_in[1], uio_in[6], 1'b0};
 
 endmodule
 

@@ -6,8 +6,8 @@ Design notes, diagrams, and verification evidence for the protocol emulator. The
 
 | Document | What it covers |
 | --- | --- |
-| [isa.md](isa.md) | Pin-engine instruction set, UART program, and H4 shell load and TX |
-| [HOST_INTERFACE_SPEC.md](HOST_INTERFACE_SPEC.md) | Selected host-interface direction. H4 implements the load path and TX buffering; RX and four-bit pins remain later work. |
+| [isa.md](isa.md) | Pin-engine instruction set, UART program, and H5 shell load, TX and RX |
+| [HOST_INTERFACE_SPEC.md](HOST_INTERFACE_SPEC.md) | Selected host-interface direction. H5 implements the load path, TX buffering and RX handshake; four-bit pins remain later work. |
 | [DESIGN_DECISIONS.md](DESIGN_DECISIONS.md) | Host-interface design records and selected direction |
 | [verification.md](verification.md) | Benches, commands, and latest local evidence |
 | [milestones.md](milestones.md) | Milestone checklist, physical history, and host-interface roadmap |
@@ -18,7 +18,7 @@ Design notes, diagrams, and verification evidence for the protocol emulator. The
 
 ## Current implementation versus the audit
 
-The [context audit](context/PROJECT_STATUS.md) records the repository as it stood on 2026-12-24, including the pin-input engine and the then-current shell. Later work added `host_cdc`, `host_load_ctrl`, and `host_tx_ctrl` and integrated them into the Tiny Tapeout shell for H4 program loading and TX buffering. The RX handshake and four-bit internal pins remain unimplemented. The audit pages are preserved with their original date.
+The [context audit](context/PROJECT_STATUS.md) records the repository as it stood on 2026-12-24, including the pin-input engine and the then-current shell. Later work added `host_cdc`, `host_load_ctrl`, `host_tx_ctrl`, and `host_rx_ctrl` and integrated them into the Tiny Tapeout shell for H5 program loading, TX buffering, and the RX handshake. Four-bit internal pins remain unimplemented. The audit pages are preserved with their original date.
 
 ## Diagrams
 
@@ -37,8 +37,9 @@ make verify
 make sim-host-cdc
 make sim-host-load
 make sim-host-tx
+make sim-host-rx
 ```
 
-H4 shell loading and TX are also checked by the default cocotb regression and by `(cd test/host_interface && make)`.
+H5 shell loading, TX, and RX are also checked by the default cocotb regression and by `(cd test/host_interface && make)`.
 
-If a command fails, leave the docs unchanged and report the failure. Work that has not been simulated is labeled **not yet verified**. Physical results are recorded by RTL revision. The current working tree has no new GDS, precheck, or gate-level result.
+If a command fails, leave the docs unchanged and report the failure. Work that has not been simulated is labeled **not yet verified**. Physical results are recorded by RTL revision. The current H5 working tree has no new GDS, precheck, or gate-level result.

@@ -2,7 +2,7 @@
 
 Status: **Selected direction, pending implementation and verification**. Date: 2026-12-24.
 
-This document specifies the working host-interface direction for `tt_um_abhictrl_protocol_emulator`. It is the target contract, not owner-approved signoff. The H4 working-tree shell implements reset/CDC, four-phase program loading, automatic execution, one-byte TX buffering, and the handshake pin map. The RX handshake and four-bit internal pins remain unimplemented.
+This document specifies the working host-interface direction for `tt_um_abhictrl_protocol_emulator`. It is the target contract, not owner-approved signoff. The H5 working-tree shell implements reset/CDC, four-phase program loading, automatic execution, one-byte TX buffering, the four-phase RX handshake, and the handshake pin map. Four-bit internal pins remain unimplemented.
 
 Related decisions are in [DESIGN_DECISIONS.md](DESIGN_DECISIONS.md). Items marked **Open** still need supporting evidence. This H1A revision closes the H0 pin-count, invalid-encoding, consume-event, reset-idle, and execution-entry ambiguities as selected direction only.
 

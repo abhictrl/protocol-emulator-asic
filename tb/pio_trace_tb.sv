@@ -12,6 +12,7 @@ module pio_trace_tb;
     logic ready, rx_valid;
     logic load_complete;
     logic din_consume;
+    logic rx_read_accept;
     integer fd, count, fields;
 
     initial clk = 1'b0;
@@ -24,9 +25,10 @@ module pio_trace_tb;
         .rx_read(drive[5]), .pin_in(drive[4:0]),
         .din_ready(ready), .din_consume(din_consume), .pins(pins), .pindirs(pindirs),
         .isr(isr), .rx_data(rx_data), .rx_valid(rx_valid),
+        .rx_read_accept(rx_read_accept),
         .load_complete(load_complete)
     );
-    wire _unused_load_complete = &{load_complete, din_consume};
+    wire _unused_load_complete = &{load_complete, din_consume, rx_read_accept};
     assign actual = {ready, dut.pc, dut.x_reg, dut.osr, dut.hold, pindirs, pins,
                      isr, rx_data, rx_valid};
 

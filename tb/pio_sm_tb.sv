@@ -23,6 +23,7 @@ module pio_sm_tb;
     logic [7:0] isr;
     logic [7:0] rx_data;
     logic       rx_valid;
+    logic       rx_read_accept;
     logic       load_complete;
 
     int unsigned errors;
@@ -48,10 +49,11 @@ module pio_sm_tb;
         .isr      (isr),
         .rx_data  (rx_data),
         .rx_valid (rx_valid),
+        .rx_read_accept(rx_read_accept),
         .load_complete(load_complete)
     );
 
-    wire _unused_load_complete = &{load_complete, din_consume};
+    wire _unused_load_complete = &{load_complete, din_consume, rx_read_accept};
 
     // 50 MHz. Nonblocking so Verilator 5.032 -Wall does not fail on BLKSEQ.
     initial clk = 1'b0;

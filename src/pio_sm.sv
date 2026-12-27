@@ -28,6 +28,7 @@ module pio_sm #(
     output logic [7:0] isr,
     output logic [7:0] rx_data,
     output logic       rx_valid,
+    output logic       rx_read_accept,
     output logic       load_complete
 );
 
@@ -73,7 +74,8 @@ module pio_sm #(
     assign isr           = isr_q;
     assign rx_data       = rx_q;
     assign rx_valid      = rx_valid_q;
-    assign din_consume   = run && tick && take_din;
+    assign din_consume    = run && tick && take_din;
+    assign rx_read_accept = run && tick && rx_read && rx_valid_q;
     // Host-loaded completion only. LOAD_UART_IMAGE preload does not set this.
     assign load_complete = (nwritten == 7'd66);
     assign div_lim  = (div_reg == 16'd0) ? 16'd1 : div_reg;

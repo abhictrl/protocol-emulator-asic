@@ -2,7 +2,7 @@
 
 One state machine that bit-bangs pins. The shape follows the RP2040 PIO: a program counter, a scratch register, an output shift register, an input shift register, and a clock divider. It is not a CPU. SPI and I2C programs are not written yet.
 
-The UART transmit program below has passed in [src/pio_sm.sv](../src/pio_sm.sv) under [tb/pio_sm_tb.sv](../tb/pio_sm_tb.sv). The H4 shell in [src/tt_um_abhictrl_protocol_emulator.sv](../src/tt_um_abhictrl_protocol_emulator.sv) loads programs through the four-phase host port, accepts TX bytes into a one-byte buffer, and can execute autonomous pin programs and UART frames ([tb/tt_um_tb.sv](../tb/tt_um_tb.sv)). Pin sampling, `wait`, `in`, `push` and host readback remain covered by the standalone engine benches. The assembler in [sw/pio_model.py](../sw/pio_model.py) matches the reset image and the directed frames.
+The UART transmit program below has passed in [src/pio_sm.sv](../src/pio_sm.sv) under [tb/pio_sm_tb.sv](../tb/pio_sm_tb.sv). The H5 shell in [src/tt_um_abhictrl_protocol_emulator.sv](../src/tt_um_abhictrl_protocol_emulator.sv) loads programs through the four-phase host port, accepts TX bytes into a one-byte buffer, presents received bytes through the four-phase RX handshake, and can execute autonomous pin programs and UART frames ([tb/tt_um_tb.sv](../tb/tt_um_tb.sv)). Pin sampling, `wait`, `in`, `push` and `rx_read` remain covered by the standalone engine benches. The assembler in [sw/pio_model.py](../sw/pio_model.py) matches the reset image and the directed frames.
 
 ## Registers
 
@@ -111,7 +111,7 @@ Write one instruction per line, labels on their own lines (`loop:`), and comment
 
 ## Host contract
 
-This section describes the current H4 shell. The RX handshake is H5. Full four-bit internal pin migration is H6.
+This section describes the current H5 shell. Full four-bit internal pin migration is H6.
 
 `rst_n` low clears the shell's 32 instruction words. There is no external `run` pin. Execution starts only after 66 load handshakes have completed.
 
@@ -121,9 +121,9 @@ This section describes the current H4 shell. The RX handshake is H5. Full four-b
 | `uio[0]` | Asynchronous load/TX request. Never driven |
 | `uio[1]` | Registered shared load/TX acknowledge |
 | `uio[5:2]` | Protocol pins 3..0. `uio_out[5:2]` follows `pins[3:0]`; `uio_oe[5:2]` follows `pindirs[3:0]` |
-| `uio[6]` | Reserved RX valid. Driven zero |
+| `uio[6]` | Registered RX valid |
 | `uio[7]` | Asynchronous RX acknowledge. Never driven |
-| `uo_out[7:0]` | Reserved RX data. Driven zero |
+| `uo_out[7:0]` | Registered engine RX data |
 
 Reset drives `uio_oe = 8'h42`. Protocol output enables stay low during reset and loading. The stream is little-endian:
 
@@ -132,4 +132,4 @@ Reset drives `uio_oe = 8'h42`. Protocol output enables stay low during reset and
 
 That is 66 bytes. Each byte uses one four-phase handshake. A held request stores the byte once. After the 66th handshake completes, further requests are TX transactions into the one-byte buffer. Reload requires reset. Byte 66 never enters TX storage.
 
-Internal `pio_sm` `pins` and `pindirs` remain five bits. The fifth pin input is tied low. Internal pin 4 cannot influence a host handshake pin. Protocol inputs on `uio[5:2]` pass through a two-flop synchronizer that uses the shared internal reset. A driven protocol pin reads back its own output. The shell presents registered TX data and occupancy to `pull`. `rx_read` remains inactive, so a pushed byte is not presented on the host pins. UART transmit is observable on `uio[2]` and on the standalone engine benches.
+Internal `pio_sm` `pins` and `pindirs` remain five bits. The fifth pin input is tied low. Internal pin 4 cannot influence a host handshake pin. Protocol inputs on `uio[5:2]` pass through a two-flop synchronizer that uses the shared internal reset. A driven protocol pin reads back its own output. The shell presents registered TX data and occupancy to `pull`. A pushed byte is presented on `uo_out` and retired through the four-phase RX handshake after synchronized `rx_ack`. UART transmit is observable on `uio[2]` and on the standalone engine benches.
