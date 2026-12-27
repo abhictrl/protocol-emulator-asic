@@ -14,13 +14,14 @@ Design notes, diagrams, and verification evidence for the protocol emulator. The
 | [milestones.md](milestones.md) | Milestone checklist, physical history, and remaining work |
 | [uart_tx.md](uart_tx.md) | Milestone 1 fixed-function transmitter |
 | [uart_rx.md](uart_rx.md) | Loadable UART 8-N-1 receive program |
+| [spi_mode0.md](spi_mode0.md) | Loadable SPI Mode 0 controller program |
 | [competition.md](competition.md) | Organizer rules. Not a claim about the RTL. |
 | [info.md](info.md) | Tiny Tapeout datasheet text for the current shell |
 | [context/](context/) | Architectural audit dated 2026-12-24. Historical evidence, not the current status page. |
 
 ## Current implementation versus the audit
 
-The [context audit](context/PROJECT_STATUS.md) records the repository as it stood on 2026-12-24, including the pin-input engine and the then-current shell. Later work added `host_cdc`, `host_load_ctrl`, `host_tx_ctrl`, and `host_rx_ctrl`, integrated them into the Tiny Tapeout shell, narrowed the internal pin datapath to four bits, and added the loadable UART receive program. Commit `d7de6f3` then completed 8x4 GDS, precheck, and gate-level simulation. The audit pages are preserved with their original date and need a separate refresh.
+The [context audit](context/PROJECT_STATUS.md) records the repository as it stood on 2026-12-24, including the pin-input engine and the then-current shell. Later work added `host_cdc`, `host_load_ctrl`, `host_tx_ctrl`, and `host_rx_ctrl`, integrated them into the Tiny Tapeout shell, narrowed the internal pin datapath to four bits, and added the loadable UART receive program. Commit `d7de6f3` then completed 8x4 GDS, precheck, and gate-level simulation of that UART-capable hardware. The loadable SPI Mode 0 controller program was implemented afterwards on the same unchanged hardware. The audit pages are preserved with their original date and need a separate refresh.
 
 ## Diagrams
 

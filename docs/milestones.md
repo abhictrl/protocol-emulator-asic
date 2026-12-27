@@ -25,7 +25,7 @@ Pulled ahead of Milestone 2 after the November 9, 2026 announcement confirming 8
 
 ## Milestone 2 — Reloadable I/O engine
 
-The shell loads and runs the UART transmit program and the UART receive program. SPI and I2C programs are not written.
+The shell loads and runs the UART transmit program, the UART receive program, and the SPI Mode 0 controller program. SPI Modes 1–3 and I2C programs are not written.
 
 | Item | Status | Evidence |
 | --- | --- | --- |
@@ -101,7 +101,7 @@ Deadline **18 January 2027**. Status here is for the final candidate, not bring-
 | Passing Tiny Tapeout 8x4 GDS precheck & GLS | passed on `d7de6f3` in run 52067725208; remaining fanout and CDC review items are recorded above |
 | Architecture and instruction-set doc | TX/RX engine, pin map, loader, and [architecture.md](architecture.md) |
 | Assembler | verified for the current ISA, including wait/in/push |
-| UART, SPI, and I2C example programs | partial: UART TX and UART RX programs |
+| UART, SPI, and I2C example programs | partial: UART TX, UART RX, and SPI Mode 0 programs |
 | Verification write-up | partial: directed tests |
 | AI-usage note | not yet |
 | Pmod and external-parts notes | not yet |
