@@ -27,6 +27,7 @@ TT_SRC    := src/host_cdc.sv src/host_load_ctrl.sv src/host_tx_ctrl.sv src/host_
 TT_TB     := tb/tt_um_tb.sv
 PIO_SRC   := src/pio_sm.sv
 PIO_TB    := tb/pio_sm_tb.sv
+PIO_PINS_TB := tb/pio_pins_tb.sv
 HOST_CDC_SRC := src/host_cdc.sv
 HOST_CDC_TB  := tb/host_cdc_tb.sv
 HOST_LOAD_SRC := src/host_cdc.sv src/host_load_ctrl.sv src/pio_sm.sv
@@ -45,7 +46,7 @@ ifeq ($(DUMP_VCD),1)
 VERILATOR_COMMON += -DDUMP_VCD --trace
 endif
 
-.PHONY: lint lint-host-cdc lint-host-load lint-host-tx lint-host-rx sim sim-uart sim-tt sim-pio sim-trace sim-host-cdc sim-host-load sim-host-tx sim-host-rx model verify docs clean
+.PHONY: lint lint-host-cdc lint-host-load lint-host-tx lint-host-rx sim sim-uart sim-tt sim-pio sim-pins sim-trace sim-host-cdc sim-host-load sim-host-tx sim-host-rx model verify docs clean
 
 lint:
 	$(VERILATOR) --lint-only -Wall $(UART_SRC)
@@ -79,6 +80,11 @@ sim-pio:
 	$(VERILATOR) $(VERILATOR_COMMON) --Mdir obj_dir/pio_sm_tb --top-module pio_sm_tb $(PIO_SRC) $(PIO_TB)
 	./obj_dir/pio_sm_tb/Vpio_sm_tb
 
+sim-pins:
+	mkdir -p obj_dir/pio_pins_tb
+	$(VERILATOR) $(VERILATOR_COMMON) --Mdir obj_dir/pio_pins_tb --top-module pio_pins_tb $(PIO_SRC) $(PIO_PINS_TB)
+	./obj_dir/pio_pins_tb/Vpio_pins_tb
+
 sim-trace:
 	mkdir -p obj_dir/pio_trace_tb
 	python3 -B tb/pio_trace.py > obj_dir/pio_trace.txt
@@ -105,7 +111,7 @@ sim-host-rx:
 	$(VERILATOR) $(VERILATOR_COMMON) --Mdir obj_dir/host_rx_ctrl_tb --top-module host_rx_ctrl_tb $(HOST_RX_SRC) $(HOST_RX_TB)
 	./obj_dir/host_rx_ctrl_tb/Vhost_rx_ctrl_tb
 
-sim: sim-uart sim-tt sim-pio sim-trace
+sim: sim-uart sim-tt sim-pio sim-pins sim-trace
 
 model:
 	python3 sw/pio_model.py

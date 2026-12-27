@@ -8,14 +8,14 @@ This repository is a Jane Street ASIC competition entry targeting Tiny Tapeout I
 
 | Area | Status |
 | --- | --- |
-| Integrated chip | Pin engine in the Tiny Tapeout shell. H5 four-phase program loading, one-byte TX buffering, and the RX handshake are integrated. |
+| Integrated chip | Pin engine in the Tiny Tapeout shell. H6 four-bit protocol pins sit on the H5 load, TX, and RX path. |
 | Demonstrated program | UART 8-N-1 transmit at divider 434, 50 MHz, 115207.4 baud, locally verified on the integrated shell and on the standalone engine. |
 | Host path | Shared reset/CDC, four-phase load handshake, automatic execution after the 66th completed handshake, four-phase TX accept into a one-byte buffer, and four-phase RX presentation from the existing engine byte. |
-| Physical implementation | Previous engine revision `754b74d` closed the 8x4 GDS, precheck, and gate-level flow. The H5 working tree has no new physical result. |
+| Physical implementation | Previous engine revision `754b74d` closed the 8x4 GDS, precheck, and gate-level flow. The H6 working tree has no new physical result. |
 
 ## Architecture
 
-The diagram below is the currently integrated H5 design. `uart_tx` is a separate Milestone 1 reference and is not instantiated by the shell. `ui_in` carries bundled program-load bytes during loading and bundled TX bytes during execution. `uo_out` carries the registered engine RX byte, and `uio[6]` is the registered RX valid output.
+The diagram below is the currently integrated H6 design. `uart_tx` is a separate Milestone 1 reference and is not instantiated by the shell. `ui_in` carries bundled program-load bytes during loading and bundled TX bytes during execution. `uo_out` carries the registered engine RX byte, and `uio[6]` is the registered RX valid output.
 
 ```mermaid
 flowchart TB
@@ -67,7 +67,7 @@ flowchart TB
   sync --> exec
 ```
 
-Internal `pio_sm` pins remain five bits until H6. The shell exposes only protocol pins 0–3. Internal pin 4 cannot drive a host handshake pin.
+Internal `pio_sm` `pins`, `pindirs`, and `pin_in` are four bits. The shell exposes protocol pins 0–3 on `uio[5:2]`. Handshake pins stay isolated from the pin engine.
 
 ## Hardware specifications
 
@@ -79,7 +79,7 @@ Internal `pio_sm` pins remain five bits until H6. The shell exposes only protoco
 | Instruction width | 16 bits |
 | Instruction memory | 32 words, flop-based |
 | Load image | 66 bytes: 16-bit divider, then 32 little-endian instructions |
-| Protocol pins, H5 shell | 4 (`uio[5:2]`) |
+| Protocol pins | 4 (`uio[5:2]`) |
 | TX buffer | 1 byte |
 | RX buffer | 1 byte, existing engine store |
 | Clock domains | One internal clock |
@@ -98,7 +98,7 @@ Internal `pio_sm` pins remain five bits until H6. The shell exposes only protoco
 - Standalone fixed-function UART transmitter used as the Milestone 1 reference
 - Standalone `pio_sm` UART transmit and receive primitives
 
-Integrated UART transmission through the shell is locally verified. The RX handshake is locally verified with directed pin and engine tests. UART receive programs are not implemented. Physical sign-off for the H5 working tree is pending.
+Integrated UART transmission through the shell is locally verified. The RX handshake is locally verified with directed pin and engine tests. Four-bit pin migration is locally verified with assembler, engine, shell, and differential tests. UART receive programs are not implemented. Physical sign-off for the H6 working tree is pending.
 
 ## Verification
 
@@ -106,13 +106,14 @@ Local simulation is directed and cycle-compared. Check counts are not coverage m
 
 | Check | Latest local result |
 | --- | --- |
-| `make verify` | Pass: UART, H5 shell, engine, 4465 model/RTL clocks, assembler/model |
+| `make verify` | Pass: UART, H6 shell, engine UART, 134 pin checks, 6162 model/RTL clocks, assembler/model |
 | Standalone CDC bench | 158 checks, 0 errors |
 | Standalone load integration | 1714 checks, 0 errors; 66 strobes, 66 stores, 66 completed handshakes |
 | H4 TX integration bench | 185 checks, 0 errors |
 | H5 RX integration bench | 364 checks, 0 errors |
-| Cocotb H5 shell regression | 9 passing tests |
-| H5 directed host-interface tests | 17 passing tests, including D09 and RX cases |
+| H6 pin bench | 134 checks, 0 errors |
+| Cocotb H6 shell regression | 9 passing tests |
+| H6 directed host-interface tests | 18 passing tests, including D09, D11, D13 and RX cases |
 
 Details: [docs/verification.md](docs/verification.md).
 
@@ -122,7 +123,7 @@ The GDS images in `docs/img/` are historical renders of the fixed-function UART 
 
 ![Fixed-function UART floorplan from revision 3177731](docs/img/gds.png)
 
-Revision `754b74d` later passed 8x4 GDS, precheck, gate-level simulation, and the layout viewer for the earlier pin engine. Those historical results do not cover the H5 working tree. Timing, area, and power for H5 are unverified. H5 GDS, timing closure, CDC sign-off and gate-level simulation remain pending.
+Revision `754b74d` later passed 8x4 GDS, precheck, gate-level simulation, and the layout viewer for the earlier pin engine. Those historical results do not cover the H6 working tree. Timing, area, and power for H6 are unverified. H6 GDS, timing closure, CDC sign-off and gate-level simulation remain pending.
 
 ## Quick start
 

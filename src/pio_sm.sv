@@ -19,12 +19,12 @@ module pio_sm #(
     input  logic [7:0] wr_data,
     input  logic [7:0] din,
     input  logic       din_valid,
-    input  logic [4:0] pin_in,
+    input  logic [3:0] pin_in,
     input  logic       rx_read,
     output logic       din_ready,
     output logic       din_consume,
-    output logic [4:0] pins,
-    output logic [4:0] pindirs,
+    output logic [3:0] pins,
+    output logic [3:0] pindirs,
     output logic [7:0] isr,
     output logic [7:0] rx_data,
     output logic       rx_valid,
@@ -37,8 +37,8 @@ module pio_sm #(
     logic [7:0]        x_reg;
     logic [7:0]        osr;
     logic [7:0]        isr_q;
-    logic [4:0]        pins_q;
-    logic [4:0]        dirs_q;
+    logic [3:0]        pins_q;
+    logic [3:0]        dirs_q;
     logic [4:0]        hold;
     logic [7:0]        rx_q;
     logic              rx_valid_q;
@@ -58,15 +58,15 @@ module pio_sm #(
     logic [7:0]        x_n;
     logic [7:0]        osr_n;
     logic [7:0]        isr_n;
-    logic [4:0]        pins_n;
-    logic [4:0]        dirs_n;
+    logic [3:0]        pins_n;
+    logic [3:0]        dirs_n;
     logic [4:0]        hold_n;
     logic [7:0]        rx_n;
     logic              rx_valid_n;
     logic              take_din;
     logic              stepped;
     logic [15:0]       iw;
-    logic [3:0]        pin_sel;
+    logic [4:0]        pin_idx;
     logic              pin_lvl;
 
     assign pins          = pins_q;
@@ -97,7 +97,7 @@ module pio_sm #(
         stall_x_n  = x_reg;
         stepped    = 1'b0;
         iw         = '0;
-        pin_sel    = '0;
+        pin_idx    = '0;
         pin_lvl    = 1'b0;
 
         if (tick && rx_read) begin
@@ -121,8 +121,11 @@ module pio_sm #(
                                 if (!tick) begin
                                     stepped = 1'b1;
                                 end else begin
-                                    pin_sel = {1'b0, iw[10:8]};
-                                    pin_lvl = (pin_sel <= 4'd4) ? pin_in[pin_sel[2:0]] : 1'b0;
+                                    // Validate the complete encoded pin index
+                                    // in iw[12:8] before narrowing it for
+                                    // pin_in access. Indexes above 3 sample low.
+                                    pin_idx = iw[12:8];
+                                    pin_lvl = (pin_idx <= 5'd3) ? pin_in[pin_idx[1:0]] : 1'b0;
                                     pc_n = pin_lvl ? iw[4:0] : (pc_n + 5'd1);
                                 end
                             end else if (iw[7:5] == 3'b001) begin
@@ -140,8 +143,8 @@ module pio_sm #(
                         end
                         3'b001: begin
                             if (iw[7:5] <= 3'b001) begin
-                                if (iw[5]) dirs_n = iw[4:0];
-                                else       pins_n = iw[4:0];
+                                if (iw[5]) dirs_n = iw[3:0];
+                                else       pins_n = iw[3:0];
                                 // Leave scheduling instructions at pc until
                                 // the tick. Only pc/x and pull state preview.
                                 if (tick) pc_n = pc_n + 5'd1;
@@ -151,12 +154,14 @@ module pio_sm #(
                                 x_n  = {3'b000, iw[4:0]};
                                 pc_n = pc_n + 5'd1;
                             end else if (iw[7:5] == 3'b011 || iw[7:5] == 3'b100) begin
-                                pin_sel = iw[4:1];
-                                if (pin_sel <= 4'd4) begin
+                                // Complete encoded index is iw[4:1]. Ignore
+                                // indexes above 3; the write still schedules.
+                                pin_idx = {1'b0, iw[4:1]};
+                                if (pin_idx <= 5'd3) begin
                                     if (iw[7:5] == 3'b011) begin
-                                        pins_n[pin_sel[2:0]] = iw[0];
+                                        pins_n[pin_idx[1:0]] = iw[0];
                                     end else begin
-                                        dirs_n[pin_sel[2:0]] = iw[0];
+                                        dirs_n[pin_idx[1:0]] = iw[0];
                                     end
                                 end
                                 if (tick) pc_n = pc_n + 5'd1;
@@ -187,8 +192,8 @@ module pio_sm #(
                             end
                         end
                         3'b100: begin
-                            pin_sel = iw[4:0] > 5'd4 ? 4'd0 : iw[3:0];
-                            pin_lvl = (iw[4:0] <= 5'd4) ? pin_in[pin_sel[2:0]] : 1'b0;
+                            pin_idx = iw[4:0];
+                            pin_lvl = (pin_idx <= 5'd3) ? pin_in[pin_idx[1:0]] : 1'b0;
                             isr_n   = {pin_lvl, isr_n[7:1]};
                             if (tick) pc_n = pc_n + 5'd1;
                             hold_n  = iw[12:8];
@@ -207,8 +212,8 @@ module pio_sm #(
                             if (!tick) begin
                                 stepped = 1'b1;
                             end else begin
-                                pin_sel = iw[4:0] > 5'd4 ? 4'd0 : iw[3:0];
-                                pin_lvl = (iw[4:0] <= 5'd4) ? pin_in[pin_sel[2:0]] : 1'b0;
+                                pin_idx = iw[4:0];
+                                pin_lvl = (pin_idx <= 5'd3) ? pin_in[pin_idx[1:0]] : 1'b0;
                                 if (pin_lvl != iw[5]) begin
                                     stepped = 1'b1;
                                 end else begin
@@ -231,7 +236,7 @@ module pio_sm #(
             x_reg      <= '0;
             osr        <= '0;
             isr_q      <= '0;
-            pins_q     <= 5'b00001;
+            pins_q     <= 4'b0001;
             dirs_q     <= '0;
             hold       <= '0;
             rx_q       <= '0;

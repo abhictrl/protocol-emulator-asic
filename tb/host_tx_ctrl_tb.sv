@@ -32,8 +32,8 @@ module host_tx_ctrl_tb;
     logic       load_complete;
     logic       din_ready;
     logic       din_consume;
-    logic [4:0] pins;
-    logic [4:0] pindirs;
+    logic [3:0] pins;
+    logic [3:0] pindirs;
     logic [7:0] isr;
     logic [7:0] rx_data;
     logic       rx_valid;
@@ -102,7 +102,7 @@ module host_tx_ctrl_tb;
         .wr_data      (data_async),
         .din          (tx_data),
         .din_valid    (tx_full),
-        .pin_in       (5'b0),
+        .pin_in       (4'b0),
         .rx_read      (1'b0),
         .din_ready    (din_ready),
         .din_consume  (din_consume),

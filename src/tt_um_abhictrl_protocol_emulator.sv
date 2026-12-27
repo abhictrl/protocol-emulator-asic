@@ -3,10 +3,9 @@
 // tt_um_abhictrl_protocol_emulator.sv
 // Tiny Tapeout CMOS5L 8x4 shell around the pin state machine.
 //
-// H5 integrates the four-phase RX handshake on top of the H4 load and TX
-// path. LOAD_UART_IMAGE remains disabled. Internal pio_sm pins remain five
-// bits until H6. Only protocol pins 0-3 are bonded. Internal pin 4 cannot
-// drive a host handshake pin.
+// H6 migrates the protocol-pin datapath to four bits on top of the H5
+// load, TX, and RX path. LOAD_UART_IMAGE remains disabled. Protocol pins
+// 0-3 occupy uio[5:2]. Handshake pins stay isolated from the pin engine.
 //
 // Clock: 50 MHz. Host GPIO is asynchronous to clk.
 //
@@ -47,8 +46,8 @@ module tt_um_abhictrl_protocol_emulator (
     logic       tx_full;
     logic       din_ready;
     logic       din_consume;
-    logic [4:0] pins;
-    logic [4:0] pindirs;
+    logic [3:0] pins;
+    logic [3:0] pindirs;
     logic [7:0] isr;
     logic [7:0] rx_data;
     logic       rx_full;
@@ -133,7 +132,7 @@ module tt_um_abhictrl_protocol_emulator (
         .wr_data        (ui_in),
         .din            (tx_data),
         .din_valid      (tx_full),
-        .pin_in         ({1'b0, pin_sync}),
+        .pin_in         (pin_sync),
         .rx_read        (rx_read),
         .din_ready      (din_ready),
         .din_consume    (din_consume),
@@ -150,13 +149,13 @@ module tt_um_abhictrl_protocol_emulator (
     // registered handshake output. The shared acknowledge remains the
     // registered host_ack output.
     assign uo_out  = rx_data;
-    assign uio_out = {1'b0, rx_valid, pins[3:0], host_ack, 1'b0};
+    assign uio_out = {1'b0, rx_valid, pins, host_ack, 1'b0};
     // uio[1] and uio[6] are always driven. uio[0] and uio[7] are never
-    // driven. Protocol enables use only pindirs[3:0]. Reset drives 8'h42.
-    assign uio_oe  = {1'b0, 1'b1, pindirs[3:0], 1'b1, 1'b0};
+    // driven. Protocol enables follow the four-bit pindirs register.
+    // Reset drives 8'h42.
+    assign uio_oe  = {1'b0, 1'b1, pindirs, 1'b1, 1'b0};
 
-    wire _unused = &{ena, din_ready, isr, pins[4], pindirs[4],
-                     uio_in[1], uio_in[6], 1'b0};
+    wire _unused = &{ena, din_ready, isr, uio_in[1], uio_in[6], 1'b0};
 
 endmodule
 

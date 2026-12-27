@@ -64,8 +64,15 @@ def field(token: str, raw: str) -> int:
 
 def pin_field(token: str, raw: str) -> int:
     value = field(token, raw)
-    if value > 4:
-        raise ValueError(f"pin outside 0..4 at {raw}")
+    if value > 3:
+        raise ValueError(f"pin outside 0..3 at {raw}")
+    return value
+
+
+def mask_field(token: str, raw: str) -> int:
+    value = field(token, raw)
+    if value > 15:
+        raise ValueError(f"pin mask outside 0..15 at {raw}")
     return value
 
 
@@ -90,7 +97,7 @@ def assemble_line(line: str, labels: dict[str, int], raw: str) -> int:
     assignment = re.fullmatch(r"set\s+(pins|pindirs|x)(?:\s*,\s*|\s+)(\S+)", line)
     if assignment and assignment[1] != "x":
         dest = 0 if assignment[1] == "pins" else 1
-        return encode(0b001, delay, dest, field(assignment[2], raw))
+        return encode(0b001, delay, dest, mask_field(assignment[2], raw))
     incoming = re.fullmatch(r"in\s+pin\s+(\S+)", line)
     if incoming:
         return encode(0b100, delay, 0, pin_field(incoming[1], raw))
@@ -130,7 +137,7 @@ def load_stream(program: list[int], divider: int) -> bytes:
 
 
 def pin_bit(pin_in: int, index: int) -> int:
-    if not 0 <= index <= 4:
+    if not 0 <= index <= 3:
         return 0
     return (pin_in >> index) & 1
 
@@ -143,7 +150,7 @@ class Machine:
         self.x = 0
         self.osr = 0
         self.isr = 0
-        self.pins = 0b00001
+        self.pins = 0b0001
         self.pindirs = 0
         self.hold = 0
         self.rx_data = 0
@@ -223,37 +230,39 @@ class Machine:
             if preview:
                 return "block"
             if op == 0b001 and opa == 0b000:
-                self.pins = opb
+                self.pins = opb & 0xF
                 self.pc = (self.pc + 1) & 31
                 self.hold = delay
                 return "sched"
             if op == 0b001 and opa == 0b001:
-                self.pindirs = opb
+                self.pindirs = opb & 0xF
                 self.pc = (self.pc + 1) & 31
                 self.hold = delay
                 return "sched"
             if op == 0b001 and opa == 0b011:
                 pin = opb >> 1
-                if pin <= 4:
+                if pin <= 3:
                     if opb & 1:
                         self.pins |= 1 << pin
                     else:
                         self.pins &= ~(1 << pin)
+                self.pins &= 0xF
                 self.pc = (self.pc + 1) & 31
                 self.hold = delay
                 return "sched"
             if op == 0b001 and opa == 0b100:
                 pin = opb >> 1
-                if pin <= 4:
+                if pin <= 3:
                     if opb & 1:
                         self.pindirs |= 1 << pin
                     else:
                         self.pindirs &= ~(1 << pin)
+                self.pindirs &= 0xF
                 self.pc = (self.pc + 1) & 31
                 self.hold = delay
                 return "sched"
             if op == 0b010:
-                self.pins = (self.pins & 0b11110) | (self.osr & 1)
+                self.pins = (self.pins & 0b1110) | (self.osr & 1)
                 self.osr = (self.osr >> 1) & 0xFF
                 self.pc = (self.pc + 1) & 31
                 self.hold = delay

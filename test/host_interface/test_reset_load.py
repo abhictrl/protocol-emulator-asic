@@ -58,12 +58,20 @@ def word31_image(divider: int = 2) -> bytes:
     return load_stream(words, divider)
 
 
-def pin4_source() -> str:
-    return "set pindirs, 31\nset pins, 16\njmp 1\n"
+def isolate_source() -> str:
+    return "set pindirs, 15\nset pins, 15\njmp 1\n"
 
 
-def pin4_image(divider: int = 2) -> bytes:
-    return load_stream(assemble(pin4_source()), divider)
+def isolate_image(divider: int = 2) -> bytes:
+    return load_stream(assemble(isolate_source()), divider)
+
+
+def raw_mask_image(divider: int = 2) -> bytes:
+    words = [0] * 32
+    words[0] = 0x203F  # raw set pindirs, 31
+    words[1] = 0x201F  # raw set pins, 31
+    words[2] = 0x0001  # jmp 1
+    return load_stream(words, divider)
 
 
 def blink_image(divider: int = 2) -> bytes:
@@ -326,20 +334,39 @@ async def d10_final_instruction_memory_word(dut):
 
 
 @cocotb.test()
-async def d11_internal_pin4_isolated(dut):
-    """Enabling internal pin 4 must leave uio[6] as inactive RX valid."""
+async def d11_handshake_isolation(dut):
+    """Driving protocol pins 0-3 must leave handshake pins isolated."""
     harness = Harness(dut, seed=211)
     try:
         await harness.start()
-        image = pin4_image(2)
+        image = isolate_image(2)
         harness.board.expect_load(image)
         await harness.driver.load_image(image)
         await wait_pin2_drive(dut, 40)
         await ClockCycles(dut.clk, 8)
         assert int(dut.uio_oe.value) & 0x3C == 0x3C, harness.snapshot()
+        assert (int(dut.uio_out.value) >> 2) & 0xF == 0xF, harness.snapshot()
         assert int(dut.uio_oe.value) & (1 << RX_VALID_BIT), harness.snapshot()
         assert int(dut.uio_out.value) & (1 << RX_VALID_BIT) == 0, harness.snapshot()
         assert int(dut.uio_oe.value) & 0x81 == 0, harness.snapshot()
+        harness.finalize()
+    finally:
+        await harness.stop()
+
+
+@cocotb.test()
+async def d13_raw_oversized_masks(dut):
+    """Raw set pins/pindirs immediates above 15 apply only the lower four bits."""
+    harness = Harness(dut, seed=213)
+    try:
+        await harness.start()
+        image = raw_mask_image(2)
+        harness.board.expect_load(image)
+        await harness.driver.load_image(image)
+        await wait_pin2_drive(dut, 40)
+        await ClockCycles(dut.clk, 8)
+        assert int(dut.uio_oe.value) & 0x3C == 0x3C, harness.snapshot()
+        assert (int(dut.uio_out.value) >> 2) & 0xF == 0xF, harness.snapshot()
         harness.finalize()
     finally:
         await harness.stop()

@@ -5,9 +5,9 @@
 module pio_trace_tb;
     logic clk;
     logic [25:0] drive;
-    logic [53:0] expected;
-    logic [53:0] actual;
-    logic [4:0] pins, pindirs;
+    logic [51:0] expected;
+    logic [51:0] actual;
+    logic [3:0] pins, pindirs;
     logic [7:0] isr, rx_data;
     logic ready, rx_valid;
     logic load_complete;
@@ -22,7 +22,7 @@ module pio_trace_tb;
         .clk(clk), .rst_n(drive[25]), .run(drive[24]),
         .wr_stb(drive[23]), .wr_data(drive[22:15]),
         .din_valid(drive[14]), .din(drive[13:6]),
-        .rx_read(drive[5]), .pin_in(drive[4:0]),
+        .rx_read(drive[5]), .pin_in(drive[3:0]),
         .din_ready(ready), .din_consume(din_consume), .pins(pins), .pindirs(pindirs),
         .isr(isr), .rx_data(rx_data), .rx_valid(rx_valid),
         .rx_read_accept(rx_read_accept),

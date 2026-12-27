@@ -18,8 +18,8 @@ module pio_sm_tb;
     logic       din_valid;
     logic       din_ready;
     logic       din_consume;
-    logic [4:0] pins;
-    logic [4:0] pindirs;
+    logic [3:0] pins;
+    logic [3:0] pindirs;
     logic [7:0] isr;
     logic [7:0] rx_data;
     logic       rx_valid;
@@ -40,7 +40,7 @@ module pio_sm_tb;
         .wr_data  (8'h00),
         .din      (din),
         .din_valid(din_valid),
-        .pin_in   (5'b0),
+        .pin_in   (4'b0),
         .rx_read  (1'b0),
         .din_ready(din_ready),
         .din_consume(din_consume),
@@ -96,8 +96,8 @@ module pio_sm_tb;
                 end
                 $sformat(tag, "frame 0x%02h bit %0d clk %0d", data, bit_i, c);
                 check_bit(pins[0], exp_bit, {tag, " tx"});
-                check_bit(pins[4:1] == 4'b0, 1'b1, {tag, " pins[4:1]"});
-                check_bit(pindirs == 5'b1, 1'b1, {tag, " pindirs"});
+                check_bit(pins[3:1] == 3'b0, 1'b1, {tag, " pins[3:1]"});
+                check_bit(pindirs == 4'b1, 1'b1, {tag, " pindirs"});
                 check_bit(rx_valid, 1'b0, {tag, " rx_valid"});
             end
         end
@@ -146,7 +146,7 @@ module pio_sm_tb;
         rst_n = 1'b1;
         repeat (2) @(negedge clk);
         check_bit(pins[0], 1'b1, "reset tx");
-        check_bit(pindirs == 5'b0, 1'b1, "reset pindirs");
+        check_bit(pindirs == 4'b0, 1'b1, "reset pindirs");
         check_bit(rx_valid, 1'b0, "reset rx_valid");
         check_bit(isr == 8'h00, 1'b1, "reset isr");
         check_bit(rx_data == 8'h00, 1'b1, "reset rx_data");
@@ -200,7 +200,7 @@ module pio_sm_tb;
         rst_n = 1'b0;
         #1;
         check_bit(pins[0], 1'b1, "async reset tx");
-        check_bit(pindirs == 5'b0, 1'b1, "async reset dirs");
+        check_bit(pindirs == 4'b0, 1'b1, "async reset dirs");
         check_bit(rx_valid, 1'b0, "async reset rx_valid");
         @(negedge clk);
         rst_n     = 1'b1;

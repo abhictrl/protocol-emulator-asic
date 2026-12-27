@@ -33,8 +33,8 @@ module host_load_ctrl_tb;
     logic       load_complete;
     logic       din_ready;
     logic       din_consume;
-    logic [4:0] pins;
-    logic [4:0] pindirs;
+    logic [3:0] pins;
+    logic [3:0] pindirs;
     logic [7:0] isr;
     logic [7:0] rx_data;
     logic       rx_valid;
@@ -91,7 +91,7 @@ module host_load_ctrl_tb;
         .wr_data      (data_async),
         .din          (8'h00),
         .din_valid    (1'b0),
-        .pin_in       (5'b0),
+        .pin_in       (4'b0),
         .rx_read      (1'b0),
         .din_ready    (din_ready),
         .din_consume  (din_consume),
@@ -381,21 +381,21 @@ module host_load_ctrl_tb;
     task automatic check_first_tick(input int unsigned divider, input string tag);
         int unsigned clocks;
         int unsigned expect_clocks;
-        logic [4:0] dirs_at_run;
+        logic [3:0] dirs_at_run;
         wait_run();
         dirs_at_run = pindirs;
-        check(dirs_at_run == 5'd0, {tag, " no execution on run-entry sample"});
+        check(dirs_at_run == 4'd0, {tag, " no execution on run-entry sample"});
         check(load_complete === 1'b1, {tag, " load_complete remains high"});
         clocks = 0;
         expect_clocks = (divider <= 1) ? 1 : divider;
-        while (pindirs == 5'd0) begin
+        while (pindirs == 4'd0) begin
             @(negedge clk);
             clocks++;
             if (clocks > (expect_clocks + 8)) begin
                 $fatal(1, "%s first tick timeout", tag);
             end
         end
-        check(pindirs == 5'd1, {tag, " first tick set pindirs=1"});
+        check(pindirs == 4'd1, {tag, " first tick set pindirs=1"});
         check(clocks == expect_clocks,
               $sformatf("%s first tick clocks=%0d expected %0d",
                         tag, clocks, expect_clocks));
@@ -484,7 +484,7 @@ module host_load_ctrl_tb;
         check(load_complete === 1'b0, "L08 load_complete low at 65");
         wait_clks(12);
         check(run === 1'b0, "L08 run low at 65");
-        check(pindirs == 5'd0, "L08 no execution at 65");
+        check(pindirs == 4'd0, "L08 no execution at 65");
 
         // L09: storage of byte 66 while request stays high.
         data_async = image[65];
@@ -501,7 +501,7 @@ module host_load_ctrl_tb;
             check(run === 1'b0, "L09 run remains low while final request held");
             check(load_wr_stb === 1'b0, "L09 no additional write strobe");
             check(u_pio.nwritten == 7'd66, "L09 probe nwritten remains 66");
-            check(pindirs == 5'd0, "L09 no execution while final request held");
+            check(pindirs == 4'd0, "L09 no execution while final request held");
         end
         check(mon_strobes == 66, "L09 exactly 66 strobes");
         check(mon_storage == 66, "L09 exactly 66 storage operations");
@@ -512,7 +512,7 @@ module host_load_ctrl_tb;
         wait_run();
         check(run === 1'b1, "L10 run asserted after final handshake");
         check(mon_handshakes == 66, "L10 66th handshake completed");
-        check(pindirs == 5'd0, "L10 no execution on completion sample");
+        check(pindirs == 4'd0, "L10 no execution on completion sample");
         check_first_tick(2, "L10");
 
         // L11: no additional load writes after run.
@@ -563,13 +563,13 @@ module host_load_ctrl_tb;
         begin
             int unsigned guard;
             guard = 0;
-            while (!((pindirs == 5'd15) && (pins == 5'd5))) begin
+            while (!((pindirs == 4'd15) && (pins == 4'd5))) begin
                 @(negedge clk);
                 guard++;
                 if (guard > 40) $fatal(1, "L15 word 31 timeout pins=%0d dirs=%0d", pins, pindirs);
             end
         end
-        check(pins == 5'd5 && pindirs == 5'd15, "L15 reached word 31 pins=5");
+        check(pins == 4'd5 && pindirs == 4'd15, "L15 reached word 31 pins=5");
 
         // L16: reset during each load handshake phase.
         apply_reset();

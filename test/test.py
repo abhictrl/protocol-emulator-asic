@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: © 2026 Abhishek Rana
 # SPDX-License-Identifier: Apache-2.0
 
-"""Default Tiny Tapeout cocotb regression for the H5 shell.
+"""Default Tiny Tapeout cocotb regression for the H6 shell.
 
 These tests use only external pins so they remain usable for later
 gate-level simulation. Pre-redesign receive-readback coverage remains
@@ -47,9 +47,9 @@ jmp 1
 
 WORD31_SOURCE = "set pindirs, 15\njmp 31\n" + "jmp 0\n" * 29 + "set pins, 5\n"
 
-PIN4_SOURCE = """
-set pindirs, 31
-set pins, 16
+ISOLATE_SOURCE = """
+set pindirs, 15
+set pins, 15
 jmp 1
 """
 
@@ -308,16 +308,18 @@ async def test_word31_and_delays(dut):
 
 
 @cocotb.test()
-async def test_pin4_isolation_and_sampling(dut):
-    """Internal pin 4 cannot overwrite uio[6]; pin 1 sampling still works."""
+async def test_handshake_isolation_and_sampling(dut):
+    """Protocol drive cannot overwrite handshake pins; pin 1 sampling still works."""
     await start_clock(dut)
     driver = await reset_and_startup(dut)
-    await driver.load_image(image_from_source(PIN4_SOURCE, 2))
+    await driver.load_image(image_from_source(ISOLATE_SOURCE, 2))
     await wait_protocol_drive(dut, 40)
     await ClockCycles(dut.clk, 8)
     assert int(dut.uio_oe.value) & 0x3C == 0x3C, snapshot(dut)
+    assert (int(dut.uio_out.value) >> 2) & 0xF == 0xF, snapshot(dut)
     assert int(dut.uio_out.value) & 0x40 == 0, snapshot(dut)
     assert int(dut.uio_oe.value) & 0x40 == 0x40, snapshot(dut)
+    assert int(dut.uio_oe.value) & 0x81 == 0, snapshot(dut)
     check_host_contract(dut)
 
     dut.rst_n.value = 0

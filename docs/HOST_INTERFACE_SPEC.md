@@ -2,7 +2,7 @@
 
 Status: **Selected direction, pending implementation and verification**. Date: 2026-12-24.
 
-This document specifies the working host-interface direction for `tt_um_abhictrl_protocol_emulator`. It is the target contract, not owner-approved signoff. The H5 working-tree shell implements reset/CDC, four-phase program loading, automatic execution, one-byte TX buffering, the four-phase RX handshake, and the handshake pin map. Four-bit internal pins remain unimplemented.
+This document specifies the working host-interface direction for `tt_um_abhictrl_protocol_emulator`. It is the target contract, not owner-approved signoff. The H6 working-tree shell implements reset/CDC, four-phase program loading, automatic execution, one-byte TX buffering, the four-phase RX handshake, the handshake pin map, and four-bit internal protocol pins.
 
 Related decisions are in [DESIGN_DECISIONS.md](DESIGN_DECISIONS.md). Items marked **Open** still need supporting evidence. This H1A revision closes the H0 pin-count, invalid-encoding, consume-event, reset-idle, and execution-entry ambiguities as selected direction only.
 
@@ -440,7 +440,7 @@ The assembler shall reject:
 
 `set x` remains 0–31. Jump addresses remain 0–31.
 
-These assembler and model changes are selected direction. They are not implemented in H1A.
+These assembler and model rules are implemented in the H6 working tree.
 
 ### 8.3 Hardware behavior for raw invalid encodings
 
@@ -455,7 +455,7 @@ Raw machine words can still contain out-of-range pin fields. Hardware behavior i
 | `set pins` / `set pindirs` | Use the lower four bits of the immediate. |
 | `set x` | Unchanged, immediate 0–31. |
 
-Current RTL treats indexes `> 4` as invalid and writes 5-bit pin masks. That baseline behavior is not the selected direction.
+The H6 RTL and tick model implement this table. Historical five-bit RTL treated indexes `> 4` as invalid and wrote 5-bit pin masks.
 
 ### 8.4 Later migration impact
 
@@ -468,7 +468,7 @@ Necessary later changes, not part of H1A:
 - tests that use pin 4 or `pindirs` bit 4
 - datasheet and ISA pin tables
 
-UART transmit on protocol pin 0 can remain on `uio[2]`.
+H6 implements those migration items in the current working tree. UART transmit on protocol pin 0 remains on `uio[2]`.
 
 ### 8.5 Execution semantics
 

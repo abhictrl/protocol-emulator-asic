@@ -2,7 +2,7 @@
 
 Status date: 2026-12-24. These records describe the **selected design direction** for the host-interface redesign. They are pending implementation and verification.
 
-They are not owner-approved signoff. H5 integrates shared reset/CDC, four-phase program loading, one-byte TX buffering, and the four-phase RX handshake into the Tiny Tapeout shell. Four-bit internal pins remain unimplemented. Historical baseline notes below still describe the earlier pin-input shell.
+They are not owner-approved signoff. H6 integrates shared reset/CDC, four-phase program loading, one-byte TX buffering, the four-phase RX handshake, and four-bit internal protocol pins into the Tiny Tapeout shell. Historical baseline notes below still describe the earlier pin-input shell.
 
 H1A refined the H0 proposal using a working architectural direction. Existing architecture pages were not rewritten.
 
@@ -246,7 +246,7 @@ Acknowledge-on-accept decouples GPIO completion from the instruction divider. Ba
 
 ## DD-006: Four programmable protocol pins
 
-**Status:** Selected direction, pending implementation and verification
+**Status:** Implemented and locally simulated in the H6 working tree
 
 **Problem being addressed**
 
@@ -586,7 +586,7 @@ The current verified programs have no measured multi-byte host burst requirement
 | DD-003 | Four-phase handshakes; accept ≠ completion | Selected direction, pending implementation and verification |
 | DD-004 | One-byte TX and RX buffers | Selected direction, pending implementation and verification |
 | DD-005 | TX ack on buffer acceptance | Selected direction, pending implementation and verification |
-| DD-006 | Four protocol pins; 4-bit internal registers | Selected direction, pending implementation and verification |
+| DD-006 | Four protocol pins; 4-bit internal registers | Implemented and locally simulated in H6 |
 | DD-007 | Dedicated TX and RX handshake pins | Selected direction, pending implementation and verification |
 | DD-008 | Auto-execute after 66th completed handshake | Selected direction, pending implementation and verification |
 | DD-009 | Shared async-assert, sync-release reset | Selected direction, pending implementation and verification |
@@ -594,4 +594,4 @@ The current verified programs have no measured multi-byte host burst requirement
 | DD-011 | Independent TX and RX servicing | Selected direction, pending implementation and verification |
 | DD-012 | Defer deeper FIFOs | Selected direction, pending implementation and verification |
 
-Numerical board-level timing, MTBF, and firmware timeouts remain Open. `docs/HOST_INTERFACE_SPEC.md` is the corresponding pin-level specification. Neither document is evidence that the redesign has been implemented, verified, hardened, or owner-approved.
+Numerical board-level timing, MTBF, and firmware timeouts remain Open. `docs/HOST_INTERFACE_SPEC.md` is the corresponding pin-level specification. Local H6 simulation is recorded in [verification.md](verification.md). Neither document is evidence that the design has been hardened or owner-approved.

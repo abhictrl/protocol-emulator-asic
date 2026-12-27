@@ -39,7 +39,7 @@ The shell loads and runs the UART transmit program. SPI and I2C programs are not
 
 ## Host-interface redesign
 
-The selected host-interface replacement is specified in [HOST_INTERFACE_SPEC.md](HOST_INTERFACE_SPEC.md). H5 integrates program loading, one-byte TX buffering, and the RX handshake into the Tiny Tapeout shell. The four-bit internal pin migration remains a later step.
+The selected host-interface replacement is specified in [HOST_INTERFACE_SPEC.md](HOST_INTERFACE_SPEC.md). H5 integrates program loading, one-byte TX buffering, and the RX handshake into the Tiny Tapeout shell. H6 migrates the internal protocol-pin datapath to four bits.
 
 | Step | Status | Evidence |
 | --- | --- | --- |
@@ -48,11 +48,11 @@ The selected host-interface replacement is specified in [HOST_INTERFACE_SPEC.md]
 | H3B — Shell loading integration | simulated | `make verify` and H3B directed tests, 2026-12-26: shell load/execute/reload passed; D09 deferred to H4 |
 | H4 — TX buffering | simulated | `make verify`, `make sim-host-tx`, default cocotb and H4 directed tests, 2026-12-26: TX accept, UART frames, D09 and D12 passed |
 | H5 — RX handshake | simulated | `make verify`, `make sim-host-rx`, default cocotb and H5 directed tests, 2026-12-27: RX presentation, divider-independent valid withdrawal, held-ack backpressure, same-tick replacement, aligned ACK-low tick retirement, `WAIT_ACK_LOW` and `RETIRE` reset abort, retirement without replacement, and TX accept during a stalled RX-only `push` passed |
-| H6 — Complete interface and pin migration | not started | — |
+| H6 — Complete interface and pin migration | simulated | `make verify`, host benches, default cocotb and directed tests, 2026-12-27: four-bit pins, assembler bounds, Section 8.3 raw encodings, handshake isolation, and preserved H3B/H4/H5 behavior passed |
 | H7 — Extended verification | not started | — |
 | H8 — Physical implementation and sign-off | not started | Current working tree has no new GDS result |
 
-Host reset and CDC (`host_cdc`) remains independently simulated: `make sim-host-cdc`, 2026-12-26, 158 checks, 0 errors. The same module is now instantiated by the H5 shell.
+Host reset and CDC (`host_cdc`) remains independently simulated: `make sim-host-cdc`, 2026-12-26, 158 checks, 0 errors. The same module is now instantiated by the H6 shell.
 
 ## Execution plan to 18 January 2027
 

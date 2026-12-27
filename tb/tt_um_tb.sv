@@ -1,9 +1,9 @@
 `timescale 1ns/1ps
 
 // tt_um_tb.sv
-// H5 shell bench. Loads programs through the four-phase host pins,
+// H6 shell bench. Loads programs through the four-phase host pins,
 // checks observable protocol-pin execution, TX acceptance, UART frames
-// on uio[2], and the external RX handshake on uo_out and uio[6]/uio[7].
+// on uio[2], handshake isolation, and the external RX handshake.
 
 module tt_um_tb;
 
@@ -25,7 +25,8 @@ module tt_um_tb;
 
     logic [7:0] blink_image [0:NBYTES-1];
     logic [7:0] word31_image [0:NBYTES-1];
-    logic [7:0] pin4_image [0:NBYTES-1];
+    logic [7:0] isolate_image [0:NBYTES-1];
+    logic [7:0] mask_image [0:NBYTES-1];
     logic [7:0] sample_image [0:NBYTES-1];
 
     tt_um_abhictrl_protocol_emulator dut (
@@ -196,13 +197,22 @@ module tt_um_tb;
         word31_image[64] = 8'h05; word31_image[65] = 8'h20; // set pins, 5
     endtask
 
-    task automatic fill_pin4(input logic [15:0] divider);
-        pin4_image[0] = divider[7:0];
-        pin4_image[1] = divider[15:8];
-        pin4_image[2] = 8'h3f; pin4_image[3] = 8'h20; // set pindirs, 31
-        pin4_image[4] = 8'h10; pin4_image[5] = 8'h20; // set pins, 16
-        pin4_image[6] = 8'h01; pin4_image[7] = 8'h00; // jmp 1
-        for (int i = 8; i < NBYTES; i++) pin4_image[i] = 8'h00;
+    task automatic fill_isolate(input logic [15:0] divider);
+        isolate_image[0] = divider[7:0];
+        isolate_image[1] = divider[15:8];
+        isolate_image[2] = 8'h2f; isolate_image[3] = 8'h20; // set pindirs, 15
+        isolate_image[4] = 8'h0f; isolate_image[5] = 8'h20; // set pins, 15
+        isolate_image[6] = 8'h01; isolate_image[7] = 8'h00; // jmp 1
+        for (int i = 8; i < NBYTES; i++) isolate_image[i] = 8'h00;
+    endtask
+
+    task automatic fill_raw_mask(input logic [15:0] divider);
+        mask_image[0] = divider[7:0];
+        mask_image[1] = divider[15:8];
+        mask_image[2] = 8'h3f; mask_image[3] = 8'h20; // raw set pindirs, 31
+        mask_image[4] = 8'h1f; mask_image[5] = 8'h20; // raw set pins, 31
+        mask_image[6] = 8'h01; mask_image[7] = 8'h00; // jmp 1
+        for (int i = 8; i < NBYTES; i++) mask_image[i] = 8'h00;
     endtask
 
     task automatic fill_sample(input logic [15:0] divider);
@@ -224,7 +234,7 @@ module tt_um_tb;
         uio_in = 8'h00;
 
         $display("==============================================");
-        $display(" tt shell H5 host load, TX and RX");
+        $display(" tt shell H6 host load, TX, RX and four-bit pins");
         $display("==============================================");
 
         apply_reset();
@@ -308,17 +318,32 @@ module tt_um_tb;
         end
         check(uio_out[5:2] == 4'h5, "word 31 produced pins=5");
 
-        // Internal pin 4 must not affect uio[6].
+        // Protocol activity must leave handshake pins isolated.
         apply_reset();
         release_and_startup();
-        fill_pin4(16'd2);
-        load_image(pin4_image);
+        fill_isolate(16'd2);
+        load_image(isolate_image);
         wait_protocol_drive(40);
         wait_clks(8);
-        check(uio_oe[5:2] == 4'hf, "pin-4 program still drives protocol pins 0-3");
+        check(uio_oe[5:2] == 4'hf, "isolation program drives protocol pins 0-3");
+        check(uio_out[5:2] == 4'hf, "isolation program drives protocol pins high");
         check(uio_out[6] == 1'b0, "uio[6] remains inactive RX valid");
         check(uio_oe[6] == 1'b1, "uio[6] remains an RX-valid output");
-        check_host_contract("pin4");
+        check(uio_oe[1] == 1'b1, "uio[1] remains the acknowledge output");
+        check(uio_oe[0] == 1'b0, "uio[0] remains an input during protocol drive");
+        check(uio_oe[7] == 1'b0, "uio[7] remains an input during protocol drive");
+        check_host_contract("isolate");
+
+        // Raw oversized masks apply only the lower four bits on the shell.
+        apply_reset();
+        release_and_startup();
+        fill_raw_mask(16'd2);
+        load_image(mask_image);
+        wait_protocol_drive(40);
+        wait_clks(8);
+        check(uio_oe[5:2] == 4'hf, "raw set pindirs, 31 drives protocol pins 0-3");
+        check(uio_out[5:2] == 4'hf, "raw set pins, 31 drives protocol pins high");
+        check_host_contract("rawmask");
 
         // Synchronized protocol sampling: wait until pin 1 is high.
         apply_reset();

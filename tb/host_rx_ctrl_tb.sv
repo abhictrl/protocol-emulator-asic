@@ -16,7 +16,7 @@ module host_rx_ctrl_tb;
     logic       req_async;
     logic       rx_ack_async;
     logic [7:0] data_async;
-    logic [4:0] pin_in;
+    logic [3:0] pin_in;
 
     logic       rst_n_int;
     logic       req_sync;
@@ -31,8 +31,8 @@ module host_rx_ctrl_tb;
     logic       load_complete;
     logic       din_ready;
     logic       din_consume;
-    logic [4:0] pins;
-    logic [4:0] pindirs;
+    logic [3:0] pins;
+    logic [3:0] pindirs;
     logic [7:0] isr;
     logic [7:0] rx_data;
     logic       rx_full;
@@ -145,7 +145,7 @@ module host_rx_ctrl_tb;
     // ticks that combine `set x` and `in`. pin_in is the engine input of
     // this internal bench.
     always_comb begin
-        pin_in = 5'b0;
+        pin_in = 4'b0;
         if (drive_payload) begin
             pin_in[0] = payload_drive[sample_i];
         end

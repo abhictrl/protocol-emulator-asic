@@ -2,7 +2,7 @@
 
 One state machine that bit-bangs pins. The shape follows the RP2040 PIO: a program counter, a scratch register, an output shift register, an input shift register, and a clock divider. It is not a CPU. SPI and I2C programs are not written yet.
 
-The UART transmit program below has passed in [src/pio_sm.sv](../src/pio_sm.sv) under [tb/pio_sm_tb.sv](../tb/pio_sm_tb.sv). The H5 shell in [src/tt_um_abhictrl_protocol_emulator.sv](../src/tt_um_abhictrl_protocol_emulator.sv) loads programs through the four-phase host port, accepts TX bytes into a one-byte buffer, presents received bytes through the four-phase RX handshake, and can execute autonomous pin programs and UART frames ([tb/tt_um_tb.sv](../tb/tt_um_tb.sv)). Pin sampling, `wait`, `in`, `push` and `rx_read` remain covered by the standalone engine benches. The assembler in [sw/pio_model.py](../sw/pio_model.py) matches the reset image and the directed frames.
+The UART transmit program below has passed in [src/pio_sm.sv](../src/pio_sm.sv) under [tb/pio_sm_tb.sv](../tb/pio_sm_tb.sv). The H6 shell in [src/tt_um_abhictrl_protocol_emulator.sv](../src/tt_um_abhictrl_protocol_emulator.sv) loads programs through the four-phase host port, accepts TX bytes into a one-byte buffer, presents received bytes through the four-phase RX handshake, and can execute autonomous pin programs and UART frames ([tb/tt_um_tb.sv](../tb/tt_um_tb.sv)). Pin sampling, `wait`, `in`, `push` and `rx_read` remain covered by the standalone engine benches. The assembler in [sw/pio_model.py](../sw/pio_model.py) matches the reset image and the directed frames.
 
 ## Registers
 
@@ -12,12 +12,12 @@ The UART transmit program below has passed in [src/pio_sm.sv](../src/pio_sm.sv) 
 | `x` | 8 | Scratch count. `set x` zero-extends a 5-bit immediate |
 | `osr` | 8 | Output shift register. Bit 0 is the next bit shifted onto a pin |
 | `isr` | 8 | Input shift register. `in` shifts a sampled pin into bit 7 |
-| `pins` | 5 | Protocol pin values. Reset is `00001` so a UART line idles high |
-| `pindirs` | 5 | Protocol output enables. 1 means drive |
+| `pins` | 4 | Protocol pin values. Reset is `0001` so a UART line idles high |
+| `pindirs` | 4 | Protocol output enables. 1 means drive |
 | `rx_data` | 8 | Last byte accepted by `push` |
 | `clk_div` | 16 | System clocks per instruction tick. Must be at least 1 |
 
-Reset (`rst_n` low) clears `pc`, `x`, `osr`, `isr`, `pindirs`, delays, `rx_data`, the receive flag and the load counter, sets `pins` to `00001`, and restores the divider parameter (434). The shell uses a shared internal reset, clears instruction memory, releases protocol pins 0–3, and drives `uio_oe = 8'h42`. The standalone UART bench instead sets `LOAD_UART_IMAGE` to preload the program below.
+Reset (`rst_n` low) clears `pc`, `x`, `osr`, `isr`, `pindirs`, delays, `rx_data`, the receive flag and the load counter, sets `pins` to `0001`, and restores the divider parameter (434). The shell uses a shared internal reset, clears instruction memory, releases protocol pins 0–3, and drives `uio_oe = 8'h42`. The standalone UART bench instead sets `LOAD_UART_IMAGE` to preload the program below.
 
 ## Tick
 
@@ -48,9 +48,9 @@ opcode   | delay        | op-a  | op-b
 | `set` | `001` | see dest | destination | immediate |
 | `out` | `010` | scheduling | ignored | ignored |
 | `pull` | `011` | instant, or stall | ignored | ignored |
-| `in` | `100` | scheduling | ignored | pin 0..4 |
+| `in` | `100` | scheduling | ignored | pin 0..3 |
 | `push` | `101` | instant, or stall | ignored | ignored |
-| `wait` | `110` | instant, or stall | polarity | pin 0..4 |
+| `wait` | `110` | instant, or stall | polarity | pin 0..3 |
 | reserved | `111` | instant nop | ignored | ignored |
 
 `jmp` conditions:
@@ -74,7 +74,7 @@ opcode   | delay        | op-a  | op-b
 | `100` | `pindir` | scheduling | `pindirs[op-b[4:1]] <= op-b[0]`; other directions stay |
 | other | — | instant nop | `pc + 1` |
 
-`out` shifts `osr` right by one. `pins[0]` becomes the bit that shifted out. `pins[4:1]` do not change, so a later `set pin` can raise a clock without rewriting the data bit. `pull`, when a byte is waiting, loads that byte into `osr` and consumes it. The byte is little-endian on the wire: bit 0 leaves first.
+`out` shifts `osr` right by one. `pins[0]` becomes the bit that shifted out. `pins[3:1]` do not change, so a later `set pin` can raise a clock without rewriting the data bit. `pull`, when a byte is waiting, loads that byte into `osr` and consumes it. The byte is little-endian on the wire: bit 0 leaves first.
 
 `in pin N` samples protocol pin `N` and shifts that bit into `isr[7]`. After eight samples of an LSB-first stream, the first bit is in `isr[0]`. `push` copies `isr` to `rx_data` and raises the receive flag. `wait 0 pin N` and `wait 1 pin N` stall until that pin is low or high.
 
@@ -107,11 +107,11 @@ python3 sw/pio_model.py --assemble sw/uart_tx.asm --divider 434
 
 The output is 66 space-separated hex bytes in write order, starting `b2 01 21 20 00 60`. Drive the **byte values**, not the ASCII characters. Python callers can use `load_stream(assemble(source), divider)` to get `bytes`. The divider must be 1–65535; this command does not communicate with a board.
 
-Write one instruction per line, labels on their own lines (`loop:`), and comments after `;`. Use `jmp loop`, `jmp x--, loop`, `jmp x==0, loop` or `jmp pin 1, loop`. Addresses and immediates are 0–31 (decimal, `0x` or `0b`). Pin indexes are 0–4. A program occupies 1–32 words; unused words are `jmp 0`. The optional `[delay]` suffix is valid only on scheduling instructions: `set pins, 4 [1]` lasts two ticks, `set pindirs, 16 [2]` three, `out [31]` 32, and `in pin 1 [2]` three. Invalid operands, duplicate labels and oversized programs are errors.
+Write one instruction per line, labels on their own lines (`loop:`), and comments after `;`. Use `jmp loop`, `jmp x--, loop`, `jmp x==0, loop` or `jmp pin 1, loop`. Addresses are 0–31. `set x` immediates are 0–31. Pin indexes are 0–3. `set pins` and `set pindirs` masks are 0–15. A program occupies 1–32 words; unused words are `jmp 0`. The optional `[delay]` suffix is valid only on scheduling instructions: `set pins, 4 [1]` lasts two ticks, `set pindirs, 8 [2]` three, `out [31]` 32, and `in pin 1 [2]` three. Invalid operands, duplicate labels and oversized programs are errors. Raw machine words may still contain out-of-range pin fields; hardware behavior for those encodings is defined in [HOST_INTERFACE_SPEC.md](HOST_INTERFACE_SPEC.md) Section 8.3.
 
 ## Host contract
 
-This section describes the current H5 shell. Full four-bit internal pin migration is H6.
+This section describes the current H6 shell.
 
 `rst_n` low clears the shell's 32 instruction words. There is no external `run` pin. Execution starts only after 66 load handshakes have completed.
 
@@ -132,4 +132,4 @@ Reset drives `uio_oe = 8'h42`. Protocol output enables stay low during reset and
 
 That is 66 bytes. Each byte uses one four-phase handshake. A held request stores the byte once. After the 66th handshake completes, further requests are TX transactions into the one-byte buffer. Reload requires reset. Byte 66 never enters TX storage.
 
-Internal `pio_sm` `pins` and `pindirs` remain five bits. The fifth pin input is tied low. Internal pin 4 cannot influence a host handshake pin. Protocol inputs on `uio[5:2]` pass through a two-flop synchronizer that uses the shared internal reset. A driven protocol pin reads back its own output. The shell presents registered TX data and occupancy to `pull`. A pushed byte is presented on `uo_out` and retired through the four-phase RX handshake after synchronized `rx_ack`. UART transmit is observable on `uio[2]` and on the standalone engine benches.
+Internal `pio_sm` `pins`, `pindirs`, and `pin_in` are four bits. Protocol inputs on `uio[5:2]` pass through a two-flop synchronizer that uses the shared internal reset. A driven protocol pin reads back its own output. The shell presents registered TX data and occupancy to `pull`. A pushed byte is presented on `uo_out` and retired through the four-phase RX handshake after synchronized `rx_ack`. UART transmit is observable on `uio[2]` and on the standalone engine benches.
