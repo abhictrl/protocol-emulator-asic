@@ -25,7 +25,7 @@ Pulled ahead of Milestone 2 after the November 9, 2026 announcement confirming 8
 
 ## Milestone 2 — Reloadable I/O engine
 
-The shell loads and runs the UART transmit program, the UART receive program, and the SPI Mode 0 controller program. SPI Modes 1–3 and I2C programs are not written.
+The shell loads and runs the UART transmit program, the UART receive program, and the SPI Modes 0–3 controller programs. I2C programs are not written.
 
 | Item | Status | Evidence |
 | --- | --- | --- |
@@ -64,7 +64,7 @@ Baseline, 2026-12-14: `2c30d96` passed local `make verify` (34 fixed UART frames
 
 `d7de6f3` is the current programmable-engine physical record. The [8x4 build](https://github.com/abhictrl/protocol-emulator-asic/actions/runs/52067725208) passed GDS, precheck, gate-level simulation and the viewer. Post-route `56-openroad-stapostpnr/summary.rpt` reports worst setup slack +0.5951 ns, worst hold slack +0.1844 ns, and zero setup, hold, slew and capacitance violations. `final/metrics.json` reports 6,523 standard cells, 103,265 µm² standard-cell area, 8.547% utilization, 1,208,170 µm² core area and 1,225,260 µm² die area. Magic DRC, LVS and antenna checks passed. Tiny Tapeout precheck passed. Gate-level cocotb passed 19/19 tests. Two max-fanout violations remain. Dedicated CDC and asynchronous-interface timing review remain pending. This is not complete physical sign-off, fabrication, or silicon validation.
 
-**Next gate:** SPI and I2C programs, extended verification, max-fanout cleanup, and dedicated CDC review. Track physical results by RTL revision; do not count an in-progress build as a pass.
+**Next gate:** I2C programs, extended verification, max-fanout cleanup, and dedicated CDC review. SPI Modes 0–3 programs are implemented. Track physical results by RTL revision; do not count an in-progress build as a pass.
 
 UART transmit, UART receive, the four-phase host path, and the four-bit protocol-pin datapath are implemented. The numbered list below is the original execution plan; completed items are retained as history.
 
@@ -101,7 +101,7 @@ Deadline **18 January 2027**. Status here is for the final candidate, not bring-
 | Passing Tiny Tapeout 8x4 GDS precheck & GLS | passed on `d7de6f3` in run 52067725208; remaining fanout and CDC review items are recorded above |
 | Architecture and instruction-set doc | TX/RX engine, pin map, loader, and [architecture.md](architecture.md) |
 | Assembler | verified for the current ISA, including wait/in/push |
-| UART, SPI, and I2C example programs | partial: UART TX, UART RX, and SPI Mode 0 programs |
+| UART, SPI, and I2C example programs | partial: UART TX, UART RX, and SPI Modes 0–3 programs |
 | Verification write-up | partial: directed tests |
 | AI-usage note | not yet |
 | Pmod and external-parts notes | not yet |

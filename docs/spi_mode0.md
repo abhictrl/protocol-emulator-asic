@@ -2,7 +2,7 @@
 
 Loadable SPI controller program for the pin engine. The program is [sw/spi_mode0.asm](../sw/spi_mode0.asm). Host-side image generation and byte reversal live in [sw/spi_mode0.py](../sw/spi_mode0.py). The program uses the existing ISA, divider, `out`/`in`/`pull`/`push` path and four-phase host interface. There is no dedicated SPI hardware.
 
-This initial program performs single-byte CS-framed transactions. It does not hold CS# across multi-byte peripheral command sequences. SPI Modes 1–3 are not implemented.
+This initial program performs single-byte CS-framed transactions. It does not hold CS# across multi-byte peripheral command sequences. The four-mode controller reference is [spi.md](spi.md).
 
 This page records simulated behavior. It is not physical timing closure, silicon validation, or a universal peripheral-compatibility claim.
 
@@ -203,7 +203,7 @@ These local results are directed RTL and tick-model simulation. They do not demo
 
 ## Known limitations
 
-- Only SPI Mode 0 is implemented.
+- This page describes Mode 0. Modes 1–3 are documented in [spi.md](spi.md).
 - Each CS# assertion transfers exactly one byte.
 - Multi-byte commands that require CS# to remain low are not supported.
 - The controller does not implement SPI target/peripheral role.

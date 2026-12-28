@@ -90,7 +90,7 @@ Reset drives `uio_oe = 8'h42`. Protocol output enables follow the four-bit `pind
 
 The shell instantiates `pio_sm` with `LOAD_UART_IMAGE = 0`. Instruction memory is empty until the host writes 66 bytes. The programmed divider is the number of `clk` cycles in one instruction tick. Divider values of at least 2 can preview instant instructions before the tick. Divider 1 and the divider-zero fallback execute without preview.
 
-Internal `pins`, `pindirs`, and `pin_in` are four bits. UART transmit, UART receive, and SPI Mode 0 are programs, not dedicated protocol hardware.
+Internal `pins`, `pindirs`, and `pin_in` are four bits. UART transmit, UART receive, and SPI Modes 0–3 are programs, not dedicated protocol hardware.
 
 ## What this page does not claim
 

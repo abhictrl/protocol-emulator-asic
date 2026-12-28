@@ -1,7 +1,7 @@
-"""Passive SPI Mode 0 checker using Tiny Tapeout pins only.
+"""Passive SPI checker using Tiny Tapeout pins only.
 
 The checker samples on the falling clock edge, reconstructs CS windows,
-and verifies Mode 0 polarity, edge counts, pulse widths, MOSI placement
+and verifies CPOL/CPHA polarity, edge counts, pulse widths, MOSI placement
 and independent MSB-first wire order. It does not use the Python engine
 model as an oracle.
 """
@@ -14,6 +14,7 @@ from cocotb.triggers import FallingEdge
 from cocotb.simtime import get_sim_time
 
 from spi_peripheral import (
+    MODE_TIMING,
     SYS_CLK_NS,
     assemble_msb_first,
     msb_first_bits,
@@ -25,7 +26,7 @@ RESET_UIO_OE = 0x42
 
 
 class SpiCheckError(AssertionError):
-    """Raised when observed SPI pins disagree with Mode 0 requirements."""
+    """Raised when observed SPI pins disagree with the selected mode."""
 
 
 @dataclass
@@ -35,7 +36,8 @@ class SpiTiming:
     cs_setup_ns: float
     high_ns: float
     low_ns: float
-    mosi_setup_ns: float
+    mosi_setup_cpha0_ns: float
+    mosi_setup_cpha1_ns: float
     final_hold_ns: float
     cs_high_ns: float
     transaction_ns: float
@@ -55,10 +57,11 @@ def timing_for_sclk(sclk_hz: int) -> SpiTiming:
         cs_setup_ns=half_ns,
         high_ns=half_ns,
         low_ns=half_ns,
-        mosi_setup_ns=half_ns - 40.0,
+        mosi_setup_cpha0_ns=half_ns - 40.0,
+        mosi_setup_cpha1_ns=half_ns - 40.0,
         final_hold_ns=half_ns,
         cs_high_ns=half_ns,
-        transaction_ns=half_ns + 8.0 * bit_ns,
+        transaction_ns=17.0 * half_ns,
     )
 
 
@@ -68,6 +71,8 @@ class SpiTransaction:
     end_ns: float
     mosi_bits: list[int]
     miso_bits: list[int]
+    leading_ns: list[float] = field(default_factory=list)
+    trailing_ns: list[float] = field(default_factory=list)
     rise_ns: list[float] = field(default_factory=list)
     fall_ns: list[float] = field(default_factory=list)
     mosi_change_ns: list[float] = field(default_factory=list)
@@ -91,10 +96,15 @@ def snapshot_text(dut) -> str:
 
 
 class SpiMode0Checker:
-    """Observe Mode 0 transactions on external pins."""
+    """Observe SPI transactions on external pins. Mode 0 remains the default."""
 
-    def __init__(self, dut, sclk_hz: int = 2_500_000) -> None:
+    def __init__(self, dut, sclk_hz: int = 2_500_000, mode: int = 0) -> None:
+        if mode not in MODE_TIMING:
+            raise ValueError(f"unsupported SPI mode {mode}")
         self.dut = dut
+        self.mode = mode
+        self.cpol = MODE_TIMING[mode]["cpol"]
+        self.cpha = MODE_TIMING[mode]["cpha"]
         self.timing = timing_for_sclk(sclk_hz)
         self.transactions: list[SpiTransaction] = []
         self.errors: list[str] = []
@@ -103,8 +113,6 @@ class SpiMode0Checker:
         self._current: SpiTransaction | None = None
         self._prev = None
         self._cs_high_start: float | None = None
-        self._sclk_edge_ns: float | None = None
-        self._sclk_level = 0
         self.saw_cs_assert = False
 
     def start(self):
@@ -134,8 +142,14 @@ class SpiMode0Checker:
             self.fail(f"{context}: MISO output enable is set")
         if snap["cs"] != 1:
             self.fail(f"{context}: CS# is not idle high")
-        if snap["sclk"] != 0:
-            self.fail(f"{context}: SCLK is not idle low")
+        if snap["sclk"] != self.cpol:
+            self.fail(f"{context}: SCLK is not idle CPOL={self.cpol}")
+
+    def _leading(self, prev_sclk: int, sclk: int) -> bool:
+        return prev_sclk == self.cpol and sclk != self.cpol
+
+    def _trailing(self, prev_sclk: int, sclk: int) -> bool:
+        return prev_sclk != self.cpol and sclk == self.cpol
 
     async def run(self) -> None:
         while not self.stopped:
@@ -159,13 +173,13 @@ class SpiMode0Checker:
                 continue
             cs = snap["cs"] if snap["cs_driven"] else 1
             prev_cs = prev["cs"] if prev["cs_driven"] else 1
-            sclk = snap["sclk"] if snap["sclk_driven"] else 0
-            prev_sclk = prev["sclk"] if prev["sclk_driven"] else 0
+            sclk = snap["sclk"] if snap["sclk_driven"] else self.cpol
+            prev_sclk = prev["sclk"] if prev["sclk_driven"] else self.cpol
             if prev_cs == 1 and cs == 0:
                 if self._current is not None:
                     self.fail("CS# asserted while a transaction was already active")
-                if sclk != 0:
-                    self.fail("SCLK was high at CS# assertion")
+                if sclk != self.cpol:
+                    self.fail("SCLK was not at CPOL at CS# assertion")
                 if self.transactions and self._cs_high_start is not None:
                     high_ns = now - self._cs_high_start
                     if high_ns + 1e-9 < self.timing.cs_high_ns:
@@ -180,11 +194,9 @@ class SpiMode0Checker:
                     mosi_bits=[],
                     miso_bits=[],
                 )
-                self._sclk_level = 0
-                self._sclk_edge_ns = now
             if self._current is None:
-                if snap["cs_driven"] and cs == 1 and sclk != 0:
-                    self.fail("SCLK rose while CS# was inactive")
+                if snap["cs_driven"] and cs == 1 and sclk != self.cpol:
+                    self.fail("SCLK left CPOL while CS# was inactive")
                 if snap["cs_driven"] and cs == 1:
                     if prev_cs == 0 or self._cs_high_start is None:
                         self._cs_high_start = now
@@ -192,16 +204,17 @@ class SpiMode0Checker:
             current = self._current
             if snap["mosi"] != prev["mosi"]:
                 current.mosi_change_ns.append(now)
-                if sclk == 1:
-                    self.fail("MOSI changed while SCLK was high")
-            if prev_sclk == 0 and sclk == 1:
+                if self.cpha == 0 and sclk != self.cpol:
+                    self.fail("MOSI changed during the CPHA=0 sample half-cycle")
+            if self._leading(prev_sclk, sclk):
                 if cs != 0:
-                    self.fail("SCLK rose while CS# was inactive")
-                if current.rise_ns:
-                    low_ns = now - current.fall_ns[-1]
-                    if abs(low_ns - self.timing.low_ns) > 0.1:
+                    self.fail("leading SCLK edge while CS# was inactive")
+                if current.leading_ns:
+                    half_ns = now - current.trailing_ns[-1]
+                    if abs(half_ns - self.timing.half_ns) > 0.1:
                         self.fail(
-                            f"SCLK low duration {low_ns} ns, expected {self.timing.low_ns} ns"
+                            f"SCLK CPOL half-period {half_ns} ns, expected "
+                            f"{self.timing.half_ns} ns"
                         )
                 else:
                     setup_ns = now - current.start_ns
@@ -209,38 +222,61 @@ class SpiMode0Checker:
                         self.fail(
                             f"CS# setup {setup_ns} ns, expected {self.timing.cs_setup_ns} ns"
                         )
-                present_ns = current.start_ns + SYS_CLK_NS * 2.0
-                if current.mosi_change_ns and current.mosi_change_ns[-1] > current.start_ns:
-                    present_ns = current.mosi_change_ns[-1]
-                mosi_setup = now - present_ns
-                if mosi_setup + 1e-9 < self.timing.mosi_setup_ns:
+                if self.cpha == 0:
+                    present_ns = current.start_ns + SYS_CLK_NS * 2.0
+                    if current.mosi_change_ns and current.mosi_change_ns[-1] > current.start_ns:
+                        present_ns = current.mosi_change_ns[-1]
+                    mosi_setup = now - present_ns
+                    if mosi_setup + 1e-9 < self.timing.mosi_setup_cpha0_ns:
+                        self.fail(
+                            f"MOSI setup {mosi_setup} ns, expected at least "
+                            f"{self.timing.mosi_setup_cpha0_ns} ns"
+                        )
+                    current.mosi_bits.append(snap["mosi"])
+                    current.miso_bits.append(snap["miso"])
+                current.leading_ns.append(now)
+                if sclk == 1:
+                    current.rise_ns.append(now)
+                else:
+                    current.fall_ns.append(now)
+            elif self._trailing(prev_sclk, sclk):
+                half_ns = now - current.leading_ns[-1]
+                if abs(half_ns - self.timing.half_ns) > 0.1:
                     self.fail(
-                        f"MOSI setup {mosi_setup} ns, expected at least "
-                        f"{self.timing.mosi_setup_ns} ns"
+                        f"SCLK active half-period {half_ns} ns, expected "
+                        f"{self.timing.half_ns} ns"
                     )
-                current.rise_ns.append(now)
-                current.mosi_bits.append(snap["mosi"])
-                current.miso_bits.append(snap["miso"])
-                self._sclk_edge_ns = now
-                self._sclk_level = 1
-            elif prev_sclk == 1 and sclk == 0:
-                high_ns = now - current.rise_ns[-1]
-                if abs(high_ns - self.timing.high_ns) > 0.1:
-                    self.fail(
-                        f"SCLK high duration {high_ns} ns, expected {self.timing.high_ns} ns"
-                    )
-                current.fall_ns.append(now)
-                self._sclk_edge_ns = now
-                self._sclk_level = 0
+                if self.cpha == 1:
+                    present_ns = current.leading_ns[-1] + SYS_CLK_NS * 2.0
+                    if (
+                        current.mosi_change_ns
+                        and current.mosi_change_ns[-1] > current.leading_ns[-1]
+                    ):
+                        present_ns = current.mosi_change_ns[-1]
+                    mosi_setup = now - present_ns
+                    if mosi_setup + 1e-9 < self.timing.mosi_setup_cpha1_ns:
+                        self.fail(
+                            f"MOSI setup {mosi_setup} ns, expected at least "
+                            f"{self.timing.mosi_setup_cpha1_ns} ns"
+                        )
+                    current.mosi_bits.append(snap["mosi"])
+                    current.miso_bits.append(snap["miso"])
+                current.trailing_ns.append(now)
+                if sclk == 1:
+                    current.rise_ns.append(now)
+                else:
+                    current.fall_ns.append(now)
             if prev_cs == 0 and cs == 1:
-                if sclk != 0:
-                    self.fail("CS# deasserted while SCLK was high")
-                if len(current.rise_ns) != 8 or len(current.fall_ns) != 8:
+                if sclk != self.cpol:
+                    self.fail("CS# deasserted while SCLK was not at CPOL")
+                if len(current.leading_ns) != 8 or len(current.trailing_ns) != 8:
                     self.fail(
-                        f"transaction had {len(current.rise_ns)} rising and "
-                        f"{len(current.fall_ns)} falling edges"
+                        f"transaction had {len(current.leading_ns)} leading and "
+                        f"{len(current.trailing_ns)} trailing edges"
                     )
-                hold_ns = now - current.fall_ns[-1]
+                if len(current.mosi_bits) != 8:
+                    self.fail("final-bit capture did not complete before CS# release")
+                hold_ns = now - current.trailing_ns[-1]
                 if abs(hold_ns - self.timing.final_hold_ns) > 0.1:
                     self.fail(
                         f"final CS# hold {hold_ns} ns, expected {self.timing.final_hold_ns} ns"
@@ -251,8 +287,6 @@ class SpiMode0Checker:
                         f"transaction duration {duration} ns, expected "
                         f"{self.timing.transaction_ns} ns"
                     )
-                if current.mosi_bits != current.mosi_bits[:8]:
-                    self.fail("MOSI bit list was truncated")
                 current.end_ns = now
                 self.transactions.append(current)
                 self._current = None
@@ -283,3 +317,7 @@ class SpiMode0Checker:
                 f"transaction {index} MOSI bits {self.transactions[index].mosi_bits} "
                 f"are not MSB-first 0x{logical_tx:02x}"
             )
+
+
+# Preserve the Mode 0 checker name used by existing tests.
+SpiChecker = SpiMode0Checker

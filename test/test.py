@@ -752,10 +752,10 @@ def independent_reverse8(value: int) -> int:
     return int(f"{value:08b}"[::-1], 2)
 
 
-def spi_image(sclk_hz: int) -> bytes:
-    from spi_mode0 import load_image
+def spi_image(sclk_hz: int, mode: int = 0) -> bytes:
+    from spi import load_image
 
-    image = load_image(sclk_hz)
+    image = load_image(mode, sclk_hz)
     assert len(image) == 66, f"SPI image length {len(image)}"
     return image
 
@@ -766,7 +766,8 @@ def check_spi_host_pins(dut) -> None:
     assert int(dut.uio_oe.value) & 0x42 == 0x42, snapshot(dut)
 
 
-async def wait_spi_running(dut, timeout_clks: int = 80) -> None:
+async def wait_spi_running(dut, timeout_clks: int = 80, cpol: int = 0) -> None:
+    idle_sclk_cs = 0b0100 | ((cpol & 1) << 1)
     for _ in range(timeout_clks):
         await FallingEdge(dut.clk)
         check_spi_host_pins(dut)
@@ -775,9 +776,10 @@ async def wait_spi_running(dut, timeout_clks: int = 80) -> None:
             if oe != 0x5E:
                 raise AssertionError("SPI running uio_oe is not 0x5E; " + snapshot(dut))
             pins = (int(dut.uio_out.value) >> 2) & 0xF
-            if (pins & 0b0110) != 0b0100:
+            if (pins & 0b0110) != idle_sclk_cs:
                 raise AssertionError(
-                    "SPI idle pins are not CS# high and SCLK low; " + snapshot(dut)
+                    f"SPI idle pins are not CS# high and SCLK=CPOL {cpol}; "
+                    + snapshot(dut)
                 )
             return
         if ((int(dut.uio_out.value) >> 4) & 1) == 0 and (oe & 0x10):
@@ -785,10 +787,18 @@ async def wait_spi_running(dut, timeout_clks: int = 80) -> None:
     raise AssertionError("SPI protocol pins were not driven; " + snapshot(dut))
 
 
-async def start_spi(dut, sclk_hz: int = 2_500_000, delay_ns: float = 0.0, start_clock_first: bool = True):
+async def start_spi(
+    dut,
+    sclk_hz: int = 2_500_000,
+    delay_ns: float = 0.0,
+    start_clock_first: bool = True,
+    mode: int = 0,
+):
+    from spi import mode_info
     from spi_checker import SpiMode0Checker
     from spi_peripheral import SpiPeripheral, set_miso_level
 
+    cpol = int(mode_info(mode)["cpol"])
     if start_clock_first:
         await start_clock(dut)
     set_miso_level(dut, 0)
@@ -815,12 +825,12 @@ async def start_spi(dut, sclk_hz: int = 2_500_000, delay_ns: float = 0.0, start_
                 raise AssertionError("CS# asserted during load; " + snapshot(dut))
 
     watcher = cocotb.start_soon(watch_load())
-    await driver.load_image(spi_image(sclk_hz))
+    await driver.load_image(spi_image(sclk_hz, mode=mode))
     watcher.cancel()
     assert released, snapshot(dut)
-    await wait_spi_running(dut)
-    peripheral = SpiPeripheral(dut, mode=0, delay_ns=delay_ns)
-    checker = SpiMode0Checker(dut, sclk_hz=sclk_hz)
+    await wait_spi_running(dut, cpol=cpol)
+    peripheral = SpiPeripheral(dut, mode=mode, delay_ns=delay_ns)
+    checker = SpiMode0Checker(dut, sclk_hz=sclk_hz, mode=mode)
     peripheral.start()
     checker.start()
     return driver, peripheral, checker
@@ -832,7 +842,7 @@ async def stop_spi(peripheral, checker) -> None:
 
 
 async def spi_transfer(dut, driver, peripheral, checker, logical_tx: int, logical_rx: int):
-    from spi_mode0 import reverse8
+    from spi import reverse8
 
     peripheral.set_response(logical_rx)
     before = len(checker.transactions)
@@ -912,7 +922,7 @@ async def test_spi_s11_peripheral_delay(dut):
 @cocotb.test()
 async def test_spi_s12_s13_consecutive_and_backpressure(dut):
     """S12/S13: consecutive bytes, unread RX, and a blocked later push."""
-    from spi_mode0 import reverse8
+    from spi import reverse8
 
     driver, peripheral, checker = await start_spi(dut)
     payloads = [0x12, 0x34, 0x56, 0x78]
@@ -991,7 +1001,7 @@ async def test_spi_s12_s13_consecutive_and_backpressure(dut):
 @cocotb.test()
 async def test_spi_s14_reset_during_transfer(dut):
     """S14: reset aborts an active transfer and reload restores Mode 0."""
-    from spi_mode0 import reverse8
+    from spi import reverse8
 
     driver, peripheral, checker = await start_spi(dut)
     peripheral.set_response(0x5A)
@@ -1036,4 +1046,95 @@ async def test_spi_s15_frequency_variation(dut):
     await spi_transfer(dut, driver, peripheral, checker, 0x96, 0x37)
     await spi_transfer(dut, driver, peripheral, checker, 0x80, 0x01)
     await spi_transfer(dut, driver, peripheral, checker, 0xC3, 0x69)
+    await stop_spi(peripheral, checker)
+
+
+async def reload_spi(dut, peripheral, checker, mode: int, sclk_hz: int = 2_500_000, delay_ns: float = 0.0):
+    await stop_spi(peripheral, checker)
+    dut.rst_n.value = 0
+    await ClockCycles(dut.clk, 3)
+    return await start_spi(
+        dut,
+        sclk_hz=sclk_hz,
+        delay_ns=delay_ns,
+        start_clock_first=False,
+        mode=mode,
+    )
+
+
+@cocotb.test()
+async def test_spi_modes_1_3_directed(dut):
+    """Modes 1-3 directed payloads, polarity, duplex and both frequencies."""
+    first = True
+    driver = peripheral = checker = None
+    for mode in (1, 2, 3):
+        for sclk_hz in (2_500_000, 1_250_000):
+            if first:
+                driver, peripheral, checker = await start_spi(dut, sclk_hz=sclk_hz, mode=mode)
+                first = False
+            else:
+                driver, peripheral, checker = await reload_spi(
+                    dut, peripheral, checker, mode=mode, sclk_hz=sclk_hz
+                )
+            payloads = SPI_PAIRS if sclk_hz == 2_500_000 else ((0x96, 0x37), (0xC3, 0x69), (0x01, 0x80))
+            for logical_tx, logical_rx in payloads:
+                await spi_transfer(dut, driver, peripheral, checker, logical_tx, logical_rx)
+            cpol = mode >> 1
+            pins = (int(dut.uio_out.value) >> 2) & 0xF
+            assert (pins & 0b0100), snapshot(dut)
+            assert ((pins >> 1) & 1) == cpol, snapshot(dut)
+    await stop_spi(peripheral, checker)
+
+
+@cocotb.test()
+async def test_spi_modes_1_3_delay_backpressure_reset(dut):
+    """Modes 1-3 delays, consecutive bytes, backpressure and mid-transfer reset."""
+    from spi import mode_info, reverse8
+
+    driver, peripheral, checker = await start_spi(dut, delay_ns=20.0, mode=1)
+    await spi_transfer(dut, driver, peripheral, checker, 0xC3, 0x69)
+    driver, peripheral, checker = await reload_spi(dut, peripheral, checker, mode=3, delay_ns=100.0)
+    await spi_transfer(dut, driver, peripheral, checker, 0x96, 0x37)
+
+    driver, peripheral, checker = await reload_spi(dut, peripheral, checker, mode=2)
+    peripheral.set_response(0x11)
+    await driver.tx_byte(reverse8(0xA5))
+    await checker.wait_transactions(1, SPI_TIMEOUT_NS)
+    timeout = 0.0
+    while timeout <= SPI_TIMEOUT_NS and rx_valid(dut) == 0:
+        await FallingEdge(dut.clk)
+        timeout += CLK_NS
+    first_raw = int(dut.uo_out.value)
+    peripheral.set_response(0x22)
+    await driver.tx_byte(reverse8(0x3C))
+    await checker.wait_transactions(2, SPI_TIMEOUT_NS)
+    assert int(dut.uo_out.value) == first_raw, snapshot(dut)
+    first = await driver.rx_byte()
+    second = await driver.rx_byte()
+    assert independent_reverse8(first) == 0x11, snapshot(dut)
+    assert independent_reverse8(second) == 0x22, snapshot(dut)
+
+    driver, peripheral, checker = await reload_spi(dut, peripheral, checker, mode=1)
+    peripheral.set_response(0x5A)
+    tx_task = cocotb.start_soon(driver.tx_byte(reverse8(0xC3)))
+    waited = 0.0
+    saw_cs = False
+    while waited <= SPI_TIMEOUT_NS:
+        await FallingEdge(dut.clk)
+        pins = (int(dut.uio_out.value) >> 2) & 0xF
+        oe = (int(dut.uio_oe.value) >> 2) & 0xF
+        if oe == 0b0111 and (pins & 0b0100) == 0:
+            saw_cs = True
+            break
+        waited += CLK_NS
+    assert saw_cs, snapshot(dut)
+    await ClockCycles(dut.clk, 8)
+    dut.rst_n.value = 0
+    tx_task.cancel()
+    await ClockCycles(dut.clk, 3)
+    assert int(dut.uio_oe.value) == 0x42, snapshot(dut)
+    await stop_spi(peripheral, checker)
+    driver, peripheral, checker = await start_spi(dut, start_clock_first=False, mode=1)
+    await spi_transfer(dut, driver, peripheral, checker, 0x3C, 0x81)
+    assert int(mode_info(1)["cpha"]) == 1
     await stop_spi(peripheral, checker)

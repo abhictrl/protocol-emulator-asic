@@ -1,8 +1,7 @@
 """Pin-level SPI peripheral for Tiny Tapeout shell tests.
 
 The peripheral observes external CS# and SCLK, drives only MISO, and
-assembles MOSI independently. Mode 0 is implemented. Modes 1-3 can reuse
-the same pin ownership and launch/sample hooks later.
+assembles MOSI independently. Modes 0-3 share the same pin ownership.
 
 MISO updates use a synchronous read-modify-write of uio_in[5] so host
 handshake bits remain intact. Zero-delay responses are applied on the
@@ -22,17 +21,19 @@ MISO_MASK = 1 << MISO_BIT
 PROTOCOL_OE_MASK = 0x3C
 SYS_CLK_NS = 20.0
 
-# Launch/sample edges are recorded so later modes can share this helper.
+# Leading edge leaves CPOL. Trailing edge returns to CPOL.
+# CPHA=0 samples on the leading edge and launches after CS# / trailing edges.
+# CPHA=1 launches on leading edges and samples on trailing edges.
 MODE_TIMING = {
-    0: {"cpol": 0, "cpha": 0, "sample": "rise", "launch": "fall"},
-    1: {"cpol": 0, "cpha": 1, "sample": "fall", "launch": "rise"},
-    2: {"cpol": 1, "cpha": 0, "sample": "fall", "launch": "rise"},
-    3: {"cpol": 1, "cpha": 1, "sample": "rise", "launch": "fall"},
+    0: {"cpol": 0, "cpha": 0},
+    1: {"cpol": 0, "cpha": 1},
+    2: {"cpol": 1, "cpha": 0},
+    3: {"cpol": 1, "cpha": 1},
 }
 
 
 class SpiPeripheralError(AssertionError):
-    """Raised when the SPI peripheral sees an illegal Mode 0 sequence."""
+    """Raised when the SPI peripheral sees an illegal sequence."""
 
 
 def msb_first_bits(value: int) -> list[int]:
@@ -76,13 +77,11 @@ def protocol_snapshot(dut) -> dict[str, int]:
 
 
 class SpiPeripheral:
-    """External SPI peripheral. Currently implements Mode 0 only."""
+    """External SPI peripheral for Modes 0-3."""
 
     def __init__(self, dut, mode: int = 0, delay_ns: float = 0.0) -> None:
         if mode not in MODE_TIMING:
             raise ValueError(f"unsupported SPI mode {mode}")
-        if mode != 0:
-            raise NotImplementedError("only SPI Mode 0 is implemented")
         self.dut = dut
         self.mode = mode
         self.timing = MODE_TIMING[mode]
@@ -95,7 +94,7 @@ class SpiPeripheral:
         self.mosi_bits: list[int] = []
         self.completed: list[int] = []
         self.prev_cs = 1
-        self.prev_sclk = 0
+        self.prev_sclk = self.timing["cpol"]
         self.pending_bit: int | None = None
         self.pending_at_ns: float | None = None
         self.stopped = False
@@ -140,6 +139,12 @@ class SpiPeripheral:
             self.pending_bit = None
             self.pending_at_ns = None
 
+    def _leading(self, prev_sclk: int, sclk: int) -> bool:
+        return prev_sclk == self.timing["cpol"] and sclk != self.timing["cpol"]
+
+    def _trailing(self, prev_sclk: int, sclk: int) -> bool:
+        return prev_sclk != self.timing["cpol"] and sclk == self.timing["cpol"]
+
     async def run(self) -> None:
         while not self.stopped:
             await FallingEdge(self.dut.clk)
@@ -149,7 +154,7 @@ class SpiPeripheral:
                 self.pending_at_ns = None
                 set_miso_level(self.dut, 0)
                 self.prev_cs = 1
-                self.prev_sclk = 0
+                self.prev_sclk = self.timing["cpol"]
                 continue
             self._apply_pending()
             snap = protocol_snapshot(self.dut)
@@ -163,14 +168,22 @@ class SpiPeripheral:
                 self.active = True
                 self.index = 0
                 self.mosi_bits = []
-                self._schedule(self.bits[0])
+                if self.timing["cpha"] == 0:
+                    self._schedule(self.bits[0])
             elif self.active and cs == 0:
-                if self.timing["sample"] == "rise" and self.prev_sclk == 0 and sclk == 1:
-                    self.mosi_bits.append(snap["mosi"] if snap["mosi_driven"] else 0)
-                if self.timing["launch"] == "fall" and self.prev_sclk == 1 and sclk == 0:
-                    self.index += 1
-                    if self.index < 8:
+                if self.timing["cpha"] == 0:
+                    if self._leading(self.prev_sclk, sclk):
+                        self.mosi_bits.append(snap["mosi"] if snap["mosi_driven"] else 0)
+                    if self._trailing(self.prev_sclk, sclk):
+                        self.index += 1
+                        if self.index < 8:
+                            self._schedule(self.bits[self.index])
+                else:
+                    if self._leading(self.prev_sclk, sclk) and self.index < 8:
                         self._schedule(self.bits[self.index])
+                    if self._trailing(self.prev_sclk, sclk):
+                        self.mosi_bits.append(snap["mosi"] if snap["mosi_driven"] else 0)
+                        self.index += 1
             if self.active and self.prev_cs == 0 and cs == 1:
                 if len(self.mosi_bits) == 8:
                     self.completed.append(assemble_msb_first(self.mosi_bits))

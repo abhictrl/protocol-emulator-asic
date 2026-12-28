@@ -1,6 +1,6 @@
 # Protocol Emulator ASIC
 
-A programmable pin-engine ASIC for serial protocol emulation. One hardware engine executes a loaded 16-bit instruction program, drives or samples four protocol pins, and exchanges bytes with a host through an asynchronous four-phase interface. UART transmit, UART receive, and SPI Mode 0 run as separate programs on the same unchanged hardware.
+A programmable pin-engine ASIC for serial protocol emulation. One hardware engine executes a loaded 16-bit instruction program, drives or samples four protocol pins, and exchanges bytes with a host through an asynchronous four-phase interface. UART transmit, UART receive, and SPI Modes 0–3 run as separate programs on the same unchanged hardware.
 
 This repository is a Jane Street ASIC competition entry targeting Tiny Tapeout IHP SG13CMOS5L, 8x4 tiles, and a 50 MHz clock.
 
@@ -12,10 +12,10 @@ This repository is a Jane Street ASIC competition entry targeting Tiny Tapeout I
 - Asynchronous four-phase host interface for program load, TX bytes, and RX bytes
 - Python assembler and cycle-level reference model
 - UART 8-N-1 transmit and receive as separate loadable programs
-- SPI Mode 0 controller as a loadable program
+- SPI Modes 0–3 controller programs as loadable images
 - RTL-to-GDS implementation of commit [`d7de6f3`](https://github.com/abhictrl/protocol-emulator-asic/commit/d7de6f34cf7723a827993e2518d12804e41f8536)
 
-A host loads a 66-byte image: two divider bytes, then 32 little-endian instructions. Execution starts after the 66th completed handshake. Later host bytes enter a one-byte TX buffer. Received bytes leave through a four-phase RX handshake. SPI Modes 1–3, I2C, and other protocol programs are not implemented.
+A host loads a 66-byte image: two divider bytes, then 32 little-endian instructions. Execution starts after the 66th completed handshake. Later host bytes enter a one-byte TX buffer. Received bytes leave through a four-phase RX handshake. I2C and other protocol programs are not implemented.
 
 ## Current physical layout
 
@@ -92,19 +92,21 @@ A programmed divider sets the number of 50 MHz clocks in one instruction tick. S
 python3 sw/pio_model.py --assemble sw/uart_tx.asm --divider 434
 python3 sw/pio_model.py --assemble sw/uart_rx.asm --divider 14
 python3 sw/spi_mode0.py --sclk 2500000
+python3 sw/spi.py --mode 1 --sclk 2500000
 ```
 
 ## Protocol demonstrations
 
-UART transmit, UART receive, and SPI Mode 0 are separate programs. Reloading another program requires reset. There is no dedicated UART or SPI block in the hardened shell.
+UART transmit, UART receive, and SPI Modes 0–3 are separate programs. Reloading another program requires reset. There is no dedicated UART or SPI block in the hardened shell.
 
 | Program | Pin use | Divider examples | Status |
 | --- | --- | --- | --- |
 | [sw/uart_tx.asm](sw/uart_tx.asm) | Pin 0 driven as UART TX | 434 for 115200 baud at 50 MHz | RTL, local cocotb, and gate-level cocotb |
 | [sw/uart_rx.asm](sw/uart_rx.asm) | Pin 0 sampled as UART RX | 14, 28, and 168 for 115200, 57600, and 9600 baud | RTL, local cocotb, and gate-level cocotb |
 | [sw/spi_mode0.asm](sw/spi_mode0.asm) | MOSI, SCLK, CS# driven; MISO sampled | Divider 2 for 2.5 MHz and 1.25 MHz | RTL model and local cocotb |
+| [sw/spi.py](sw/spi.py) | SPI Modes 0–3 images | Divider 2 for 2.5 MHz and 1.25 MHz | RTL model and local cocotb |
 
-Invalid receive frames are discarded. There is no framing-error status bit. The receive program uses single-point sampling and a one-byte host-visible store. Details: [docs/uart_tx.md](docs/uart_tx.md) for the fixed-function reference, [docs/uart_rx.md](docs/uart_rx.md) for the loadable receiver, and [docs/spi_mode0.md](docs/spi_mode0.md) for the SPI Mode 0 controller.
+Invalid receive frames are discarded. There is no framing-error status bit. The receive program uses single-point sampling and a one-byte host-visible store. Details: [docs/uart_tx.md](docs/uart_tx.md) for the fixed-function reference, [docs/uart_rx.md](docs/uart_rx.md) for the loadable receiver, and [docs/spi.md](docs/spi.md) for the SPI controller programs.
 
 The waveform below is drawn from gate-level `uio_out[2]` samples in the same Actions run. Mid-bit samples decode start, data `0x5A` LSB first, and stop. One bit is 434 clocks at 50 MHz.
 
@@ -135,7 +137,7 @@ Verification is directed simulation plus a cycle-level comparison against the Py
 | Check | Result |
 | --- | --- |
 | Local `make verify` | UART, shell, engine, pin, and differential benches recorded in [docs/verification.md](docs/verification.md) |
-| Local cocotb RTL | 25 shell tests, including UART RX U01–U10 and SPI Mode 0 S01–S15 |
+| Local cocotb RTL | 27 shell tests, including UART RX U01–U10 and SPI Modes 0–3 |
 | Directed host-interface tests | 18 tests covering load, TX, RX, and reset cases |
 | Gate-level cocotb, run 52067725208 | 19/19 tests passed |
 
@@ -186,6 +188,7 @@ make lint-host-rx && make sim-host-rx
 python3 sw/pio_model.py --assemble sw/uart_tx.asm --divider 434
 python3 sw/pio_model.py --assemble sw/uart_rx.asm --divider 14
 python3 sw/spi_mode0.py --sclk 2500000
+python3 sw/spi.py --mode 1 --sclk 2500000
 ```
 
 `make verify` runs the default UART, shell, engine, pin, differential, and assembler/model checks. The host CDC, load, TX, and RX benches are isolated targets.
@@ -200,7 +203,7 @@ The assembler prints 66 hex bytes. Drive those byte values, not the ASCII charac
 
 ## Remaining roadmap
 
-1. Remaining SPI Modes 1–3 and I2C programs on the current engine and host path
+1. I2C programs on the current engine and host path
 2. Extended verification, including assertions and broader random testing
 3. Max-fanout cleanup
 4. Dedicated CDC and asynchronous-interface timing review
@@ -221,6 +224,7 @@ The four-bit protocol-pin datapath is implemented. Complete physical sign-off, f
 | [docs/milestones.md](docs/milestones.md) | Milestone checklist and physical history |
 | [docs/uart_tx.md](docs/uart_tx.md) | Fixed-function UART transmitter reference |
 | [docs/uart_rx.md](docs/uart_rx.md) | Loadable UART receive program |
+| [docs/spi.md](docs/spi.md) | Loadable SPI controller programs for Modes 0–3 |
 | [docs/spi_mode0.md](docs/spi_mode0.md) | Loadable SPI Mode 0 controller program |
 | [docs/competition.md](docs/competition.md) | Competition constraints |
 | [docs/info.md](docs/info.md) | Tiny Tapeout datasheet text |
