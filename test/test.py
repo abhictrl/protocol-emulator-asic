@@ -1138,3 +1138,643 @@ async def test_spi_modes_1_3_delay_backpressure_reset(dut):
     await spi_transfer(dut, driver, peripheral, checker, 0x3C, 0x81)
     assert int(mode_info(1)["cpha"]) == 1
     await stop_spi(peripheral, checker)
+
+
+I2C_TIMEOUT_NS = 800_000.0
+I2C_IDLE_OE = 0x66
+I2C_DIRECTED = (
+    (0x50, 0x96),
+    (0x08, 0x00),
+    (0x77, 0xFF),
+    (0x2A, 0x55),
+    (0x55, 0xAA),
+    (0x13, 0x01),
+    (0x6C, 0x80),
+    (0x3C, 0xC3),
+)
+
+
+def i2c_image(scl_hz: int) -> bytes:
+    from i2c import load_image
+
+    image = load_image(scl_hz)
+    assert len(image) == 66, f"I2C image length {len(image)}"
+    return image
+
+
+def i2c_host_bytes(address: int, payload: int) -> tuple[int, int]:
+    return independent_reverse8((address << 1) | 0), independent_reverse8(payload)
+
+
+def check_i2c_host_pins(dut) -> None:
+    assert int(dut.uio_oe.value) & 0x81 == 0, snapshot(dut)
+    assert int(dut.uio_oe.value) & 0x42 == 0x42, snapshot(dut)
+
+
+def resolve_i2c_levels(dut) -> tuple[int, int]:
+    from i2c_target import resolve_bus
+
+    snap = resolve_bus(dut)
+    return snap["sda"], snap["scl"]
+
+
+async def wait_i2c_running(dut, timeout_clks: int = 80) -> None:
+    for _ in range(timeout_clks):
+        await FallingEdge(dut.clk)
+        check_i2c_host_pins(dut)
+        if int(dut.uio_oe.value) & 0x3C:
+            if int(dut.uio_oe.value) != I2C_IDLE_OE:
+                raise AssertionError("I2C running uio_oe is not 0x66; " + snapshot(dut))
+            sda, scl = resolve_i2c_levels(dut)
+            if sda != 1 or scl != 1:
+                raise AssertionError("I2C idle bus is not pulled high; " + snapshot(dut))
+            return
+    raise AssertionError("I2C protocol pins were not driven; " + snapshot(dut))
+
+
+async def start_i2c(
+    dut,
+    scl_hz: int = 100_000,
+    address: int = 0x50,
+    ack_address: bool = True,
+    ack_data: bool = True,
+    ack_delay_ns: float = 0.0,
+    sda_rise_ns: float = 0.0,
+    scl_rise_ns: float = 0.0,
+    image: bytes | None = None,
+    start_clock_first: bool = True,
+):
+    from i2c_checker import I2cChecker
+    from i2c_target import I2cTarget, set_i2c_inputs
+
+    if start_clock_first:
+        await start_clock(dut)
+    set_i2c_inputs(dut, 1, 1)
+    driver = HostDriver(
+        CocotbPins(dut),
+        HostTiming(timeout_ns=I2C_TIMEOUT_NS, startup_clocks=STARTUP_CLOCKS),
+    )
+    await driver.reset_and_startup()
+    set_i2c_inputs(dut, 1, 1)
+    check_i2c_host_pins(dut)
+    assert int(dut.uio_oe.value) == 0x42, snapshot(dut)
+    assert int(dut.uio_oe.value) & 0x3C == 0, snapshot(dut)
+
+    released = True
+
+    async def watch_load() -> None:
+        nonlocal released
+        while driver.mode == "load":
+            await FallingEdge(dut.clk)
+            if int(dut.uio_oe.value) & 0x3C:
+                released = False
+                raise AssertionError("protocol pins driven during load; " + snapshot(dut))
+
+    watcher = cocotb.start_soon(watch_load())
+    await driver.load_image(i2c_image(scl_hz) if image is None else image)
+    watcher.cancel()
+    assert released, snapshot(dut)
+    await wait_i2c_running(dut)
+    target = I2cTarget(
+        dut,
+        address=address,
+        ack_address=ack_address,
+        ack_data=ack_data,
+        ack_delay_ns=ack_delay_ns,
+        sda_rise_ns=sda_rise_ns,
+        scl_rise_ns=scl_rise_ns,
+    )
+    checker = I2cChecker(scl_hz)
+    target.start()
+    return driver, target, checker
+
+
+async def stop_i2c(target) -> None:
+    target.stop()
+
+
+async def wait_i2c_transactions(target, count: int, timeout_ns: float = I2C_TIMEOUT_NS) -> None:
+    waited = 0.0
+    while waited <= timeout_ns:
+        if len(target.transactions) >= count:
+            return
+        await FallingEdge(target.dut.clk)
+        waited += CLK_NS
+    raise AssertionError(f"I2C transaction {count} did not complete")
+
+
+async def i2c_write(dut, driver, target, address: int, payload: int) -> int:
+    raw_addr, raw_payload = i2c_host_bytes(address, payload)
+    before = len(target.transactions)
+    await driver.tx_byte(raw_addr)
+    await driver.tx_byte(raw_payload)
+    await wait_i2c_transactions(target, before + 1)
+    return await driver.rx_byte()
+
+
+@cocotb.test()
+async def test_i2c_i01_reset_init_and_loading(dut):
+    """I01: host ownership, released load pins, idle pull-ups, no START before address."""
+    from i2c_target import set_i2c_inputs
+
+    for scl_hz in (100_000, 400_000):
+        driver, target, checker = await start_i2c(dut, scl_hz=scl_hz, start_clock_first=(scl_hz == 100_000))
+        check_i2c_host_pins(dut)
+        assert int(dut.uio_oe.value) == I2C_IDLE_OE, snapshot(dut)
+        elapsed = 0.0
+        while elapsed < 20_000.0:
+            await FallingEdge(dut.clk)
+            sda, scl = resolve_i2c_levels(dut)
+            assert sda == 1 and scl == 1, snapshot(dut)
+            assert len(target.transactions) == 0
+            elapsed += CLK_NS
+        checker.check_open_drain(target.samples)
+        await stop_i2c(target)
+        if scl_hz == 100_000:
+            dut.rst_n.value = 0
+            await ClockCycles(dut.clk, 3)
+            set_i2c_inputs(dut, 1, 1)
+
+
+@cocotb.test()
+async def test_i2c_i02_directed_writes(dut):
+    """I02: directed writes, independent host encodings, 18 clocks, status 00."""
+    from i2c_checker import reconstruct_transactions
+
+    first = True
+    driver = target = checker = None
+    for scl_hz in (100_000, 400_000):
+        if first:
+            driver, target, checker = await start_i2c(dut, scl_hz=scl_hz)
+            first = False
+        else:
+            await stop_i2c(target)
+            dut.rst_n.value = 0
+            await ClockCycles(dut.clk, 3)
+            driver, target, checker = await start_i2c(
+                dut, scl_hz=scl_hz, start_clock_first=False
+            )
+        for address, payload in I2C_DIRECTED:
+            target.configure(address=address, ack_address=True, ack_data=True)
+            before = len(target.transactions)
+            raw_addr, raw_payload = i2c_host_bytes(address, payload)
+            if (address, payload) == (0x50, 0x96):
+                assert (raw_addr, raw_payload) == (0x05, 0x69)
+            status = await i2c_write(dut, driver, target, address, payload)
+            assert (status >> 6) == 0b00, snapshot(dut)
+            frames = reconstruct_transactions(target.samples)
+            checker.check_write(
+                target.samples,
+                address=address,
+                payload=payload,
+                ack_address=True,
+                ack_data=True,
+                require_nominal=True,
+                frame_index=before,
+            )
+            assert frames[before]["bytes"] == [(address << 1) | 0, payload]
+    await stop_i2c(target)
+
+
+@cocotb.test()
+async def test_i2c_i03_address_nack(dut):
+    """I03: address NACK, nine clocks, unused payload consumed, then success."""
+    for scl_hz in (100_000, 400_000):
+        driver, target, checker = await start_i2c(
+            dut, scl_hz=scl_hz, ack_address=False, start_clock_first=(scl_hz == 100_000)
+        )
+        status = await i2c_write(dut, driver, target, 0x50, 0x96)
+        assert (status >> 6) == 0b11, snapshot(dut)
+        checker.check_write(
+            target.samples,
+            address=0x50,
+            payload=None,
+            ack_address=False,
+            ack_data=True,
+            require_nominal=True,
+        )
+        target.configure(ack_address=True, ack_data=True)
+        status = await i2c_write(dut, driver, target, 0x50, 0x3C)
+        assert (status >> 6) == 0b00, snapshot(dut)
+        checker.check_write(
+            target.samples,
+            address=0x50,
+            payload=0x3C,
+            ack_address=True,
+            ack_data=True,
+            require_nominal=True,
+            frame_index=1,
+        )
+        await stop_i2c(target)
+        if scl_hz == 100_000:
+            dut.rst_n.value = 0
+            await ClockCycles(dut.clk, 3)
+
+
+@cocotb.test()
+async def test_i2c_i04_data_nack(dut):
+    """I04: data NACK, 18 clocks, status 10, then success."""
+    for scl_hz in (100_000, 400_000):
+        driver, target, checker = await start_i2c(
+            dut, scl_hz=scl_hz, ack_data=False, start_clock_first=(scl_hz == 100_000)
+        )
+        status = await i2c_write(dut, driver, target, 0x50, 0x96)
+        assert (status >> 6) == 0b10, snapshot(dut)
+        checker.check_write(
+            target.samples,
+            address=0x50,
+            payload=0x96,
+            ack_address=True,
+            ack_data=False,
+            require_nominal=True,
+        )
+        target.configure(ack_data=True)
+        status = await i2c_write(dut, driver, target, 0x50, 0x11)
+        assert (status >> 6) == 0b00, snapshot(dut)
+        await stop_i2c(target)
+        if scl_hz == 100_000:
+            dut.rst_n.value = 0
+            await ClockCycles(dut.clk, 3)
+
+
+@cocotb.test()
+async def test_i2c_i05_tx_starvation(dut):
+    """I05: no START without address, payload stall holds SCL low, delayed unused payload."""
+    for scl_hz in (100_000, 400_000):
+        driver, target, checker = await start_i2c(
+            dut, scl_hz=scl_hz, start_clock_first=(scl_hz == 100_000)
+        )
+        elapsed = 0.0
+        while elapsed < 15_000.0:
+            await FallingEdge(dut.clk)
+            sda, scl = resolve_i2c_levels(dut)
+            assert sda == 1 and scl == 1, snapshot(dut)
+            elapsed += CLK_NS
+        raw_addr, raw_payload = i2c_host_bytes(0x50, 0x96)
+        await driver.tx_byte(raw_addr)
+        waited = 0.0
+        saw_ack_low = False
+        while waited <= I2C_TIMEOUT_NS:
+            await FallingEdge(dut.clk)
+            sda, scl = resolve_i2c_levels(dut)
+            if target.phase == "data" and scl == 0:
+                saw_ack_low = True
+                break
+            waited += CLK_NS
+        assert saw_ack_low, snapshot(dut)
+        for _ in range(200):
+            await FallingEdge(dut.clk)
+            _, scl = resolve_i2c_levels(dut)
+            assert scl == 0, "SCL left LOW during payload starvation; " + snapshot(dut)
+        await driver.tx_byte(raw_payload)
+        await wait_i2c_transactions(target, 1)
+        status = await driver.rx_byte()
+        assert (status >> 6) == 0b00, snapshot(dut)
+        checker.check_write(
+            target.samples,
+            address=0x50,
+            payload=0x96,
+            ack_address=True,
+            ack_data=True,
+            require_nominal=False,
+            allow_stretched_low=True,
+        )
+
+        await stop_i2c(target)
+        dut.rst_n.value = 0
+        await ClockCycles(dut.clk, 3)
+        driver, target, checker = await start_i2c(
+            dut, scl_hz=scl_hz, ack_address=False, start_clock_first=False
+        )
+        await driver.tx_byte(raw_addr)
+        await wait_i2c_transactions(target, 1)
+        await FallingEdge(dut.clk)
+        sda, scl = resolve_i2c_levels(dut)
+        assert sda == 1 and scl == 1, snapshot(dut)
+        for _ in range(100):
+            await FallingEdge(dut.clk)
+            sda, scl = resolve_i2c_levels(dut)
+            assert sda == 1 and scl == 1, snapshot(dut)
+        await driver.tx_byte(raw_payload)
+        status = await driver.rx_byte()
+        assert (status >> 6) == 0b11, snapshot(dut)
+        await stop_i2c(target)
+        if scl_hz == 100_000:
+            dut.rst_n.value = 0
+            await ClockCycles(dut.clk, 3)
+
+
+@cocotb.test()
+async def test_i2c_i06_rx_backpressure(dut):
+    """I06: unread data-NACK status stays stable while a later write completes."""
+    first_run = True
+    for scl_hz in (100_000, 400_000):
+        driver, target, checker = await start_i2c(
+            dut,
+            scl_hz=scl_hz,
+            ack_data=False,
+            start_clock_first=first_run,
+        )
+        first_run = False
+        raw_addr, raw_payload = i2c_host_bytes(0x50, 0x96)
+        await driver.tx_byte(raw_addr)
+        await driver.tx_byte(raw_payload)
+        await wait_i2c_transactions(target, 1)
+        timeout = 0.0
+        while timeout <= I2C_TIMEOUT_NS and ((int(dut.uio_out.value) >> 6) & 1) == 0:
+            await FallingEdge(dut.clk)
+            timeout += CLK_NS
+        first = int(dut.uo_out.value)
+        assert (first >> 6) == 0b10, snapshot(dut)
+        assert ((int(dut.uio_out.value) >> 6) & 1) == 1, snapshot(dut)
+
+        target.configure(ack_data=True)
+        raw_addr2, raw_payload2 = i2c_host_bytes(0x50, 0x3C)
+        tx_task = cocotb.start_soon(driver.tx_byte(raw_addr2))
+        await tx_task
+        await driver.tx_byte(raw_payload2)
+        waited = 0.0
+        while waited <= I2C_TIMEOUT_NS and len(target.transactions) < 2:
+            await FallingEdge(dut.clk)
+            assert int(dut.uo_out.value) == first, snapshot(dut)
+            assert ((int(dut.uio_out.value) >> 6) & 1) == 1, snapshot(dut)
+            waited += CLK_NS
+        assert len(target.transactions) >= 2, snapshot(dut)
+        checker.check_write(
+            target.samples,
+            address=0x50,
+            payload=0x96,
+            ack_address=True,
+            ack_data=False,
+            require_nominal=True,
+            frame_index=0,
+        )
+        checker.check_write(
+            target.samples,
+            address=0x50,
+            payload=0x3C,
+            ack_address=True,
+            ack_data=True,
+            require_nominal=True,
+            frame_index=1,
+        )
+        await FallingEdge(dut.clk)
+        for _ in range(200):
+            await FallingEdge(dut.clk)
+            assert int(dut.uo_out.value) == first, snapshot(dut)
+            assert ((int(dut.uio_out.value) >> 6) & 1) == 1, snapshot(dut)
+            sda, scl = resolve_i2c_levels(dut)
+            assert sda == 1 and scl == 1, snapshot(dut)
+        status1 = await driver.rx_byte()
+        assert status1 == first
+        assert (status1 >> 6) == 0b10, snapshot(dut)
+        status2 = await driver.rx_byte()
+        assert (status2 >> 6) == 0b00, snapshot(dut)
+        await stop_i2c(target)
+        if scl_hz == 100_000:
+            dut.rst_n.value = 0
+            await ClockCycles(dut.clk, 3)
+
+
+@cocotb.test()
+async def test_i2c_i07_consecutive_transactions(dut):
+    """I07: mixed outcomes and wrap without reload; queue next address promptly."""
+    for scl_hz in (100_000, 400_000):
+        driver, target, checker = await start_i2c(
+            dut, scl_hz=scl_hz, start_clock_first=(scl_hz == 100_000)
+        )
+        sequence = (
+            (True, True, 0x11, 0b00),
+            (False, True, 0x22, 0b11),
+            (True, False, 0x33, 0b10),
+            (True, True, 0x44, 0b00),
+        )
+        for index, (ack_address, ack_data, payload, code) in enumerate(sequence):
+            target.configure(ack_address=ack_address, ack_data=ack_data)
+            status = await i2c_write(dut, driver, target, 0x50, payload)
+            assert (status >> 6) == code, snapshot(dut)
+            checker.check_write(
+                target.samples,
+                address=0x50,
+                payload=payload if ack_address else None,
+                ack_address=ack_address,
+                ack_data=ack_data,
+                require_nominal=True,
+                frame_index=index,
+            )
+        await stop_i2c(target)
+        if scl_hz == 100_000:
+            dut.rst_n.value = 0
+            await ClockCycles(dut.clk, 3)
+
+
+@cocotb.test()
+async def test_i2c_i08_reset_recovery(dut):
+    """I08: reset during transfer releases pins; reload completes a write."""
+    driver, target, checker = await start_i2c(dut, scl_hz=100_000)
+    raw_addr, raw_payload = i2c_host_bytes(0x50, 0x96)
+    tx_task = cocotb.start_soon(driver.tx_byte(raw_addr))
+    waited = 0.0
+    saw_start = False
+    while waited <= I2C_TIMEOUT_NS:
+        await FallingEdge(dut.clk)
+        sda, scl = resolve_i2c_levels(dut)
+        if sda == 0 and scl == 1:
+            saw_start = True
+            break
+        waited += CLK_NS
+    assert saw_start, snapshot(dut)
+    await ClockCycles(dut.clk, 20)
+    dut.rst_n.value = 0
+    tx_task.cancel()
+    await ClockCycles(dut.clk, 3)
+    assert int(dut.uio_oe.value) == 0x42, snapshot(dut)
+    await stop_i2c(target)
+    driver, target, checker = await start_i2c(dut, scl_hz=100_000, start_clock_first=False)
+    status = await i2c_write(dut, driver, target, 0x50, 0x96)
+    assert (status >> 6) == 0b00, snapshot(dut)
+    checker.check_write(
+        target.samples,
+        address=0x50,
+        payload=0x96,
+        ack_address=True,
+        ack_data=True,
+        require_nominal=True,
+    )
+    await stop_i2c(target)
+
+
+@cocotb.test()
+async def test_i2c_i09_nonideal_bus(dut):
+    """I09: independent rise delays and delayed ACK at both frequencies."""
+    cases = (
+        (100_000, 0.0, 0.0, 0.0),
+        (100_000, 1000.0, 1000.0, 0.0),
+        (100_000, 0.0, 1000.0, 0.0),
+        (100_000, 1000.0, 0.0, 0.0),
+        (100_000, 0.0, 0.0, 800.0),
+        (400_000, 0.0, 0.0, 0.0),
+        (400_000, 300.0, 300.0, 0.0),
+        (400_000, 0.0, 300.0, 0.0),
+        (400_000, 300.0, 0.0, 0.0),
+        (400_000, 0.0, 0.0, 200.0),
+    )
+    first = True
+    target = None
+    for scl_hz, sda_rise, scl_rise, ack_delay in cases:
+        if not first:
+            await stop_i2c(target)
+            dut.rst_n.value = 0
+            await ClockCycles(dut.clk, 3)
+        driver, target, checker = await start_i2c(
+            dut,
+            scl_hz=scl_hz,
+            ack_delay_ns=ack_delay,
+            sda_rise_ns=sda_rise,
+            scl_rise_ns=scl_rise,
+            start_clock_first=first,
+        )
+        first = False
+        status = await i2c_write(dut, driver, target, 0x50, 0x96)
+        assert (status >> 6) == 0b00, snapshot(dut)
+        measured = checker.check_write(
+            target.samples,
+            address=0x50,
+            payload=0x96,
+            ack_address=True,
+            ack_data=True,
+            require_nominal=(sda_rise == 0.0 and scl_rise == 0.0 and ack_delay == 0.0),
+        )
+        target.configure(ack_address=False)
+        status = await i2c_write(dut, driver, target, 0x50, 0x96)
+        assert (status >> 6) == 0b11, snapshot(dut)
+        checker.check_write(
+            target.samples,
+            address=0x50,
+            payload=None,
+            ack_address=False,
+            ack_data=True,
+            require_nominal=False,
+            frame_index=1,
+        )
+        target.configure(ack_address=True, ack_data=False)
+        status = await i2c_write(dut, driver, target, 0x50, 0x96)
+        assert (status >> 6) == 0b10, snapshot(dut)
+        checker.check_write(
+            target.samples,
+            address=0x50,
+            payload=0x96,
+            ack_address=True,
+            ack_data=False,
+            require_nominal=False,
+            frame_index=2,
+        )
+        target.configure(ack_data=True)
+        status = await i2c_write(dut, driver, target, 0x50, 0x3C)
+        assert (status >> 6) == 0b00, snapshot(dut)
+        from i2c_checker import reconstruct_transactions
+        frames = reconstruct_transactions(target.samples)
+        checker.check_write(
+            target.samples,
+            address=0x50,
+            payload=0x96,
+            ack_address=True,
+            ack_data=True,
+            require_nominal=False,
+            next_start_ns=float(frames[1]["start_ns"]),
+        )
+        assert measured["transfer_count"] == 18
+    await stop_i2c(target)
+
+
+@cocotb.test()
+async def test_i2c_short_ack_mutation(dut):
+    """Integrated negative test: shortened final ACK delay is rejected."""
+    from i2c_checker import I2cCheckError, reconstruct_transactions
+
+    for scl_hz, old_delay in ((100_000, 22), (400_000, 7)):
+        image = bytearray(i2c_image(scl_hz))
+        offset = 2 + 2 * 15
+        word = image[offset] | (image[offset + 1] << 8)
+        word = (word & ~0x1F00) | (old_delay << 8)
+        image[offset] = word & 0xFF
+        image[offset + 1] = (word >> 8) & 0xFF
+        driver, target, checker = await start_i2c(
+            dut,
+            scl_hz=scl_hz,
+            image=bytes(image),
+            start_clock_first=(scl_hz == 100_000),
+        )
+        status = await i2c_write(dut, driver, target, 0x50, 0x96)
+        assert (status >> 6) == 0b00, snapshot(dut)
+        frames = reconstruct_transactions(target.samples)
+        measured = checker.measure_frame(frames[0], target.samples)
+        data_ack = measured["clocks"][17]
+        rejected = False
+        message = ""
+        try:
+            checker.check_timing(measured, expect_clocks=18, require_nominal=True)
+        except I2cCheckError as exc:
+            rejected = True
+            message = str(exc)
+        assert rejected, "shortened final ACK was accepted"
+        expected_short_high = 4800.0 if scl_hz == 100_000 else 900.0
+        assert data_ack["role"] == "data_ack"
+        assert abs(float(data_ack["high_ns"]) - expected_short_high) <= 20.0, data_ack
+        assert "ACK HIGH" in message or "period" in message, message
+        await stop_i2c(target)
+        if scl_hz == 100_000:
+            dut.rst_n.value = 0
+            await ClockCycles(dut.clk, 3)
+
+
+@cocotb.test()
+async def test_i2c_starvation_short_low_mutation(dut):
+    """Negative test: a 1200 ns LOW at 400 kHz is rejected during starvation."""
+    from i2c_checker import I2cCheckError
+
+    driver, target, checker = await start_i2c(dut, scl_hz=400_000)
+    raw_addr, raw_payload = i2c_host_bytes(0x50, 0x96)
+    await driver.tx_byte(raw_addr)
+    waited = 0.0
+    while waited <= I2C_TIMEOUT_NS:
+        await FallingEdge(dut.clk)
+        _, scl = resolve_i2c_levels(dut)
+        if target.phase == "data" and scl == 0:
+            break
+        waited += CLK_NS
+    for _ in range(80):
+        await FallingEdge(dut.clk)
+        _, scl = resolve_i2c_levels(dut)
+        assert scl == 0, snapshot(dut)
+    await driver.tx_byte(raw_payload)
+    await wait_i2c_transactions(target, 1)
+    status = await driver.rx_byte()
+    assert (status >> 6) == 0b00, snapshot(dut)
+    measured = checker.check_write(
+        target.samples,
+        address=0x50,
+        payload=0x96,
+        ack_address=True,
+        ack_data=True,
+        require_nominal=False,
+        allow_stretched_low=True,
+    )
+    mutated = dict(measured)
+    mutated["clocks"] = [dict(clock) for clock in measured["clocks"]]
+    mutated["clocks"][9]["low_ns"] = 1200.0
+    rejected = False
+    message = ""
+    try:
+        checker.check_timing(
+            mutated,
+            expect_clocks=18,
+            require_nominal=False,
+            allow_stretched_low=True,
+        )
+    except I2cCheckError as exc:
+        rejected = True
+        message = str(exc)
+    assert rejected, "1200 ns LOW during starvation was accepted"
+    assert "LOW 1200" in message, message
+    await stop_i2c(target)
