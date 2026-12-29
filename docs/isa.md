@@ -1,8 +1,8 @@
 # Pin engine instruction set
 
-One state machine that bit-bangs pins. The shape follows the RP2040 PIO: a program counter, a scratch register, an output shift register, an input shift register, and a clock divider. It is not a CPU. The SPI controller programs are described in [spi.md](spi.md). I2C programs are not written yet.
+One state machine that bit-bangs pins. The shape follows the RP2040 PIO: a program counter, a scratch register, an output shift register, an input shift register, and a clock divider. It is not a CPU. The SPI controller programs are described in [spi.md](spi.md). The I2C write controller is described in [i2c.md](i2c.md). The PS/2 device-to-host receiver is described in [ps2.md](ps2.md).
 
-The UART transmit program below has passed in [src/pio_sm.sv](../src/pio_sm.sv) under [tb/pio_sm_tb.sv](../tb/pio_sm_tb.sv). The UART receive program is a separate loadable image described in [uart_rx.md](uart_rx.md). The SPI controller programs are separate loadable images described in [spi.md](spi.md). The H6 shell in [src/tt_um_abhictrl_protocol_emulator.sv](../src/tt_um_abhictrl_protocol_emulator.sv) loads programs through the four-phase host port, accepts TX bytes into a one-byte buffer, presents received bytes through the four-phase RX handshake, and can execute autonomous pin programs and UART frames ([tb/tt_um_tb.sv](../tb/tt_um_tb.sv)). Pin sampling, `wait`, `in`, `push` and `rx_read` remain covered by the standalone engine benches. The assembler in [sw/pio_model.py](../sw/pio_model.py) matches the reset image and the directed frames.
+The UART transmit program below has passed in [src/pio_sm.sv](../src/pio_sm.sv) under [tb/pio_sm_tb.sv](../tb/pio_sm_tb.sv). The UART receive program is a separate loadable image described in [uart_rx.md](uart_rx.md). The SPI controller programs are separate loadable images described in [spi.md](spi.md). The I2C write controller and PS/2 device-to-host receiver are separate loadable images described in [i2c.md](i2c.md) and [ps2.md](ps2.md). The H6 shell in [src/tt_um_abhictrl_protocol_emulator.sv](../src/tt_um_abhictrl_protocol_emulator.sv) loads programs through the four-phase host port, accepts TX bytes into a one-byte buffer, presents received bytes through the four-phase RX handshake, and can execute autonomous pin programs and UART frames ([tb/tt_um_tb.sv](../tb/tt_um_tb.sv)). Pin sampling, `wait`, `in`, `push` and `rx_read` remain covered by the standalone engine benches. The assembler in [sw/pio_model.py](../sw/pio_model.py) matches the reset image and the directed frames.
 
 ## Registers
 
@@ -106,6 +106,8 @@ python3 sw/pio_model.py --assemble sw/uart_tx.asm --divider 434
 python3 sw/pio_model.py --assemble sw/uart_rx.asm --divider 14
 python3 sw/spi_mode0.py --sclk 2500000
 python3 sw/spi.py --mode 1 --sclk 2500000
+python3 sw/i2c.py --scl 100000
+python3 sw/ps2.py
 ```
 
 The output is 66 space-separated hex bytes in write order, starting `b2 01 21 20 00 60`. Drive the **byte values**, not the ASCII characters. Python callers can use `load_stream(assemble(source), divider)` to get `bytes`. The divider must be 1–65535; this command does not communicate with a board.

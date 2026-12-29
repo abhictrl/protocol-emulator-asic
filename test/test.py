@@ -1778,3 +1778,606 @@ async def test_i2c_starvation_short_low_mutation(dut):
     assert rejected, "1200 ns LOW during starvation was accepted"
     assert "LOW 1200" in message, message
     await stop_i2c(target)
+
+
+PS2_TIMEOUT_NS = 40_000_000.0
+PS2_BACKPRESSURE_NS = 40_000_000.0
+PS2_DIRECTED = (0x00, 0xFF, 0x01, 0x80, 0x55, 0xAA, 0x96, 0x69, 0x1C, 0xF0, 0xE0)
+
+
+def ps2_image() -> bytes:
+    from ps2 import load_image
+
+    image = load_image()
+    assert len(image) == 66, f"PS/2 image length {len(image)}"
+    return image
+
+
+def check_ps2_host_pins(dut) -> None:
+    assert int(dut.uio_oe.value) & 0x81 == 0, snapshot(dut)
+    assert int(dut.uio_oe.value) & 0x42 == 0x42, snapshot(dut)
+
+
+async def start_ps2(
+    dut,
+    image: bytes | None = None,
+    phase_ns: float = 0.0,
+    start_clock_first: bool = True,
+    timeout_ns: float = PS2_TIMEOUT_NS,
+):
+    from ps2_checker import Ps2Checker
+    from ps2_device import Ps2Device, set_ps2_inputs
+
+    if start_clock_first:
+        await start_clock(dut)
+    set_ps2_inputs(dut, 1, 1)
+    driver = HostDriver(
+        CocotbPins(dut),
+        HostTiming(timeout_ns=timeout_ns, startup_clocks=STARTUP_CLOCKS),
+    )
+    await driver.reset_and_startup()
+    set_ps2_inputs(dut, 1, 1)
+    check_ps2_host_pins(dut)
+    assert int(dut.uio_oe.value) == 0x42, snapshot(dut)
+    assert int(dut.uio_oe.value) & 0x3C == 0, snapshot(dut)
+
+    released = True
+
+    async def watch_load() -> None:
+        nonlocal released
+        while driver.mode == "load":
+            await FallingEdge(dut.clk)
+            if int(dut.uio_oe.value) & 0x3C:
+                released = False
+                raise AssertionError("protocol pins driven during load; " + snapshot(dut))
+
+    watcher = cocotb.start_soon(watch_load())
+    loaded = ps2_image() if image is None else image
+    assert len(loaded) == 66
+    await driver.load_image(loaded)
+    watcher.cancel()
+    assert released, snapshot(dut)
+    assert driver.completed_loads == 66
+    device = Ps2Device(dut, phase_ns=phase_ns)
+    checker = Ps2Checker(dut)
+    device.start()
+    checker.start()
+    return driver, device, checker
+
+
+async def stop_ps2(device, checker) -> None:
+    checker.raise_if_failed()
+    device.stop()
+    checker.stop()
+
+
+async def wait_ps2_publications(checker, count: int, timeout_ns: float = PS2_TIMEOUT_NS) -> None:
+    waited = 0.0
+    while waited <= timeout_ns:
+        checker.raise_if_failed()
+        if len(checker.publications) >= count:
+            return
+        await FallingEdge(checker.dut.clk)
+        waited += CLK_NS
+    raise AssertionError(
+        f"PS/2 publications {checker.publications} did not reach {count}; " + snapshot(checker.dut)
+    )
+
+
+async def wait_ps2_frames(device, count: int, timeout_ns: float = PS2_TIMEOUT_NS) -> None:
+    waited = 0.0
+    while waited <= timeout_ns:
+        if device.completed >= count:
+            return
+        await FallingEdge(device.dut.clk)
+        waited += CLK_NS
+    raise AssertionError(f"PS/2 device completed {device.completed} frames, expected {count}")
+
+
+async def retire_ps2(driver, checker, expected: int) -> int:
+    value = await driver.rx_byte()
+    checker.raise_if_failed()
+    assert value == expected, f"retired 0x{value:02x}, expected 0x{expected:02x}"
+    return value
+
+
+def check_malformed_stop_data_release(samples, hold_ns: float) -> None:
+    """LOW stop DATA must remain LOW through the final CLK rise, then release."""
+    rises = 0
+    prev_clk = 1
+    prev_data = 1
+    data_release_ns: float | None = None
+    stop_rise_ns: float | None = None
+    stop_data = 1
+    for sample in samples:
+        clk = int(sample["clk"])
+        data = int(sample["data"])
+        stamp = float(sample["time_ns"])
+        if prev_clk == 0 and clk == 1:
+            rises += 1
+            if rises % 11 == 0:
+                stop_rise_ns = stamp
+                stop_data = data
+                data_release_ns = None
+        if (
+            stop_rise_ns is not None
+            and data_release_ns is None
+            and prev_data == 0
+            and data == 1
+            and stamp + 1e-9 >= stop_rise_ns
+        ):
+            data_release_ns = stamp
+        prev_clk = clk
+        prev_data = data
+    assert stop_rise_ns is not None, "malformed-stop frame had no final CLK rise"
+    assert stop_data == 0, "LOW stop bit was released at the final CLK rise"
+    assert data_release_ns is not None, "LOW stop DATA did not release after the final CLK rise"
+    delay = data_release_ns - stop_rise_ns
+    assert delay + 1e-9 >= hold_ns - 40.0, (
+        f"LOW stop DATA released after {delay} ns, configured hold {hold_ns} ns"
+    )
+    cocotb.log.info(
+        "malformed-stop DATA hold: rise=%.3f ns release=%.3f ns delay=%.3f ns configured=%.3f ns",
+        stop_rise_ns,
+        data_release_ns,
+        delay,
+        hold_ns,
+    )
+
+
+async def collect_ps2_bytes(driver, checker, count: int, timeout_ns: float = PS2_TIMEOUT_NS) -> list[int]:
+    got: list[int] = []
+    waited = 0.0
+    while len(got) < count:
+        checker.raise_if_failed()
+        if int(checker.dut.uio_out.value) & 0x40:
+            got.append(await driver.rx_byte())
+            checker.raise_if_failed()
+            continue
+        if waited > max(timeout_ns, count * 3_000_000.0):
+            raise AssertionError(
+                f"retired {got} of {count} PS/2 bytes; " + snapshot(checker.dut)
+            )
+        await FallingEdge(checker.dut.clk)
+        waited += CLK_NS
+    return got
+
+
+@cocotb.test()
+async def test_ps2_p01_reset_load_idle(dut):
+    """P01: load the canonical image, idle released lines, no spurious RX."""
+    from ps2_device import set_ps2_inputs
+
+    driver, device, checker = await start_ps2(dut)
+    assert driver.completed_loads == 66
+    for _ in range(200):
+        await FallingEdge(dut.clk)
+        checker.raise_if_failed()
+        assert int(dut.uio_oe.value) == 0x42, snapshot(dut)
+        assert int(dut.uio_oe.value) & 0x3C == 0, snapshot(dut)
+    checker.check_no_publication()
+    assert int(dut.uo_out.value) == 0, snapshot(dut)
+    set_ps2_inputs(dut, 1, 1)
+    await stop_ps2(device, checker)
+
+
+@cocotb.test()
+async def test_ps2_p02_p03_valid_reception(dut):
+    """P02/P03: representative payloads and legal clock timing."""
+    from ps2_checker import reconstruct_frames
+    from ps2_device import Ps2Frame, odd_parity_bit
+
+    cases = (
+        {"high_ns": 30_000.0, "low_ns": 30_000.0, "setup_ns": 5_000.0, "phase_ns": 0.0},
+        {"high_ns": 50_000.0, "low_ns": 50_000.0, "setup_ns": 25_000.0, "phase_ns": 7.0},
+        {"high_ns": 30_000.0, "low_ns": 50_000.0, "setup_ns": 8_000.0, "phase_ns": 3.5},
+        {"high_ns": 50_000.0, "low_ns": 30_000.0, "setup_ns": 20_000.0, "phase_ns": 11.0},
+    )
+    first = True
+    for case in cases:
+        driver, device, checker = await start_ps2(
+            dut,
+            phase_ns=case["phase_ns"],
+            start_clock_first=first,
+        )
+        first = False
+        for payload in PS2_DIRECTED:
+            device.offer(
+                Ps2Frame(
+                    payload,
+                    high_ns=case["high_ns"],
+                    low_ns=case["low_ns"],
+                    setup_ns=case["setup_ns"],
+                )
+            )
+        retired = await collect_ps2_bytes(driver, checker, len(PS2_DIRECTED))
+        assert retired == list(PS2_DIRECTED)
+        await wait_ps2_frames(device, len(PS2_DIRECTED), timeout_ns=PS2_TIMEOUT_NS)
+        frames = reconstruct_frames(checker.samples)
+        valid = [frame for frame in frames if frame["valid"]]
+        assert [int(frame["payload"]) for frame in valid] == list(PS2_DIRECTED)
+        for frame in valid:
+            assert int(frame["parity"]) == odd_parity_bit(int(frame["payload"]))
+            checker.check_device_timing(frame)
+        checker.check_publications(list(PS2_DIRECTED))
+        await stop_ps2(device, checker)
+        dut.rst_n.value = 0
+        await ClockCycles(dut.clk, 3)
+
+
+@cocotb.test()
+async def test_ps2_p04_p08_reject_and_recover(dut):
+    """P04-P08: malformed frames publish nothing and recover without reload."""
+    from ps2_device import Ps2Frame, odd_parity_bit
+
+    driver, device, checker = await start_ps2(dut)
+    sequence = (
+        (Ps2Frame(0xA5, start=1), None),
+        (Ps2Frame(0x11), 0x11),
+        (Ps2Frame(0x00, parity=1 - odd_parity_bit(0x00)), None),
+        (Ps2Frame(0x22), 0x22),
+        (Ps2Frame(0x01, parity=1 - odd_parity_bit(0x01)), None),
+        (Ps2Frame(0x33), 0x33),
+        (Ps2Frame(0x3C, stop=0, data_after_rise_ns=5_000.0), None),
+        (Ps2Frame(0x44), 0x44),
+        (Ps2Frame(0x5A, start=1, stop=0), None),
+        (Ps2Frame(0x55), 0x55),
+    )
+    expected: list[int] = []
+    offered = 0
+    for frame, recover in sequence:
+        device.offer(frame)
+        offered += 1
+        await wait_ps2_frames(device, offered)
+        if recover is None:
+            if frame.stop == 0:
+                waited = 0.0
+                while waited <= frame.data_after_rise_ns + 1_000.0:
+                    await FallingEdge(dut.clk)
+                    waited += CLK_NS
+                check_malformed_stop_data_release(checker.samples, frame.data_after_rise_ns)
+            for _ in range(400):
+                await FallingEdge(dut.clk)
+                checker.raise_if_failed()
+                assert checker.publications == expected, checker.publications
+                assert int(dut.uio_out.value) & 0x40 == 0, snapshot(dut)
+                assert int(dut.uio_oe.value) == 0x42, snapshot(dut)
+        else:
+            expected.append(recover)
+            await wait_ps2_publications(checker, len(expected))
+            await retire_ps2(driver, checker, recover)
+            checker.check_publications(expected)
+    checker.check_publications(expected)
+    await stop_ps2(device, checker)
+
+
+@cocotb.test()
+async def test_ps2_p09_consecutive_mixed(dut):
+    """P09: mixed valid and invalid frames with deterministic randomized timing."""
+    import random
+
+    from ps2_device import Ps2Frame, odd_parity_bit
+
+    rng = random.Random(20261228)
+    driver, device, checker = await start_ps2(dut, phase_ns=5.0)
+    expected: list[int] = []
+    frames = []
+    for index, payload in enumerate((0x10, 0x21, 0x32, 0x43, 0x54, 0x65, 0x76, 0x87)):
+        high = rng.uniform(30_000.0, 50_000.0)
+        low = rng.uniform(30_000.0, 50_000.0)
+        setup = rng.uniform(5_000.0, min(25_000.0, high - 5_000.0))
+        if index % 3 == 0:
+            frames.append(Ps2Frame(payload, start=1, high_ns=high, low_ns=low, setup_ns=setup))
+        elif index % 3 == 1:
+            frames.append(
+                Ps2Frame(
+                    payload,
+                    parity=1 - odd_parity_bit(payload),
+                    high_ns=high,
+                    low_ns=low,
+                    setup_ns=setup,
+                )
+            )
+        else:
+            frames.append(Ps2Frame(payload, high_ns=high, low_ns=low, setup_ns=setup))
+            expected.append(payload)
+    frames.append(Ps2Frame(0x96, stop=0, high_ns=30_000.0, low_ns=30_000.0, setup_ns=5_000.0))
+    frames.append(Ps2Frame(0x69, high_ns=30_000.0, low_ns=30_000.0, setup_ns=5_000.0))
+    expected.append(0x69)
+    for frame in frames:
+        device.offer(frame)
+    retired = await collect_ps2_bytes(driver, checker, len(expected))
+    assert retired == expected
+    await wait_ps2_frames(device, len(frames), timeout_ns=PS2_TIMEOUT_NS)
+    checker.check_publications(expected)
+    await stop_ps2(device, checker)
+
+
+@cocotb.test()
+async def test_ps2_p10_p16_backpressure(dut):
+    """P10/P16: unread RX, blocked PUSH, prolonged ACK, ordered retirement."""
+    from ps2_checker import MIN_INHIBIT_NS
+    from ps2_device import Ps2Frame
+
+    driver, device, checker = await start_ps2(dut, timeout_ns=PS2_BACKPRESSURE_NS)
+    payloads = (0x11, 0x22, 0x33, 0x44)
+    for payload in payloads:
+        device.offer(Ps2Frame(payload, high_ns=30_000.0, low_ns=30_000.0, setup_ns=5_000.0))
+    await wait_ps2_publications(checker, 1, timeout_ns=PS2_BACKPRESSURE_NS)
+    first = int(dut.uo_out.value)
+    assert first == 0x11, snapshot(dut)
+    assert checker.publications == [0x11]
+    waited = 0.0
+    while waited <= PS2_BACKPRESSURE_NS and len(checker.oe_rises) < 2:
+        await FallingEdge(dut.clk)
+        checker.raise_if_failed()
+        assert int(dut.uio_out.value) & 0x40, snapshot(dut)
+        assert int(dut.uo_out.value) == 0x11, snapshot(dut)
+        waited += CLK_NS
+    assert len(checker.oe_rises) >= 2, snapshot(dut)
+    second_inhibit = checker.oe_rises[1]
+    hold_until = second_inhibit + MIN_INHIBIT_NS + 2_500_000.0
+    while float(get_sim_time(unit="ns")) < hold_until:
+        await FallingEdge(dut.clk)
+        checker.raise_if_failed()
+        assert int(dut.uio_out.value) & 0x40, snapshot(dut)
+        assert int(dut.uo_out.value) == 0x11, snapshot(dut)
+        assert checker.publications == [0x11]
+        assert int(dut.uio_oe.value) == 0x4A, snapshot(dut)
+        assert ((int(dut.uio_out.value) >> 3) & 1) == 0, snapshot(dut)
+    assert device.completed >= 2
+    assert len(device.started) == 2
+    oe_now = float(get_sim_time(unit="ns")) - second_inhibit
+    assert oe_now + 20.0 >= MIN_INHIBIT_NS + 2_500_000.0
+    # Acknowledgment HIGH withdraws rx_valid, but it is not full retirement.
+    # The unread engine byte must not be replaced while rx_ack remains HIGH.
+    driver.uio.set_host_bits(1 << 7, 1 << 7)
+    waited = 0.0
+    while waited <= PS2_BACKPRESSURE_NS and int(dut.uio_out.value) & 0x40:
+        await FallingEdge(dut.clk)
+        waited += CLK_NS
+    assert int(dut.uio_out.value) & 0x40 == 0, snapshot(dut)
+    for _ in range(200):
+        await FallingEdge(dut.clk)
+        checker.raise_if_failed()
+        assert checker.publications == [0x11]
+        assert int(dut.uo_out.value) == 0x11, snapshot(dut)
+        assert int(dut.uio_oe.value) == 0x4A, snapshot(dut)
+        assert int(dut.uio_out.value) & 0x40 == 0, snapshot(dut)
+    driver.uio.set_host_bits(1 << 7, 0)
+    await wait_ps2_publications(checker, 2, timeout_ns=PS2_BACKPRESSURE_NS)
+    assert checker.publications[:2] == [0x11, 0x22]
+    assert int(dut.uo_out.value) == 0x22, snapshot(dut)
+    retired = [0x11]
+    for payload in payloads[1:]:
+        await retire_ps2(driver, checker, payload)
+        retired.append(payload)
+    await wait_ps2_frames(device, 4, timeout_ns=PS2_BACKPRESSURE_NS)
+    checker.check_publications(list(payloads))
+    assert retired == list(payloads)
+    ack_high = [float(sample["time_ns"]) for sample in checker.samples if int(sample["rx_ack"])]
+    rx_valid_falls = []
+    prev_valid = 0
+    for sample in checker.samples:
+        valid = int(sample["rx_valid"])
+        if prev_valid and not valid:
+            rx_valid_falls.append(float(sample["time_ns"]))
+        prev_valid = valid
+    pub_times = []
+    prev_valid = 0
+    for sample in checker.samples:
+        valid = int(sample["rx_valid"])
+        if valid and not prev_valid:
+            pub_times.append((float(sample["time_ns"]), int(sample["uo_out"])))
+        prev_valid = valid
+    cocotb.log.info(
+        "PS/2 backpressure trace: pubs=%s pub_times=%s oe_rises=%s oe_falls=%s started=%s valid_withdrawals=%s ack_high_first=%s rx_valid_falls=%s",
+        checker.publications,
+        pub_times,
+        checker.oe_rises,
+        checker.oe_falls,
+        device.started,
+        checker.valid_withdrawals,
+        ack_high[0] if ack_high else None,
+        rx_valid_falls,
+    )
+    await stop_ps2(device, checker)
+
+
+@cocotb.test()
+async def test_ps2_p11_reset_recovery(dut):
+    """P11: reset during reception, inhibition and blocked PUSH, then reload."""
+    from ps2_device import Ps2Frame, set_ps2_inputs
+
+    async def reload_and_receive(payload: int) -> None:
+        driver, device, checker = await start_ps2(dut, start_clock_first=False)
+        device.offer(Ps2Frame(payload, high_ns=40_000.0, low_ns=40_000.0))
+        await wait_ps2_publications(checker, 1)
+        await retire_ps2(driver, checker, payload)
+        await stop_ps2(device, checker)
+
+    driver, device, checker = await start_ps2(dut)
+    device.offer(Ps2Frame(0x5A, high_ns=40_000.0, low_ns=40_000.0))
+    waited = 0.0
+    while waited <= PS2_TIMEOUT_NS and len(checker.clk_falls) < 3:
+        await FallingEdge(dut.clk)
+        waited += CLK_NS
+    assert len(checker.clk_falls) >= 3, snapshot(dut)
+    dut.rst_n.value = 0
+    await ClockCycles(dut.clk, 4)
+    assert int(dut.uio_oe.value) == 0x42, snapshot(dut)
+    assert int(dut.uio_oe.value) & 0x3C == 0, snapshot(dut)
+    assert int(dut.uio_out.value) & 0x40 == 0, snapshot(dut)
+    device.stop()
+    checker.stop()
+    set_ps2_inputs(dut, 1, 1)
+    await reload_and_receive(0x96)
+
+    driver, device, checker = await start_ps2(dut, start_clock_first=False)
+    device.offer(Ps2Frame(0x81, high_ns=40_000.0, low_ns=40_000.0))
+    waited = 0.0
+    while waited <= PS2_TIMEOUT_NS and not checker.oe_rises:
+        await FallingEdge(dut.clk)
+        waited += CLK_NS
+    assert checker.oe_rises, snapshot(dut)
+    dut.rst_n.value = 0
+    await ClockCycles(dut.clk, 4)
+    assert int(dut.uio_oe.value) == 0x42, snapshot(dut)
+    assert int(dut.uio_out.value) & 0x40 == 0, snapshot(dut)
+    device.stop()
+    checker.stop()
+    await reload_and_receive(0x69)
+
+    driver, device, checker = await start_ps2(dut, start_clock_first=False)
+    device.offer(Ps2Frame(0x11, high_ns=30_000.0, low_ns=30_000.0, setup_ns=5_000.0))
+    device.offer(Ps2Frame(0x22, high_ns=30_000.0, low_ns=30_000.0, setup_ns=5_000.0))
+    await wait_ps2_publications(checker, 1)
+    waited = 0.0
+    while waited <= PS2_TIMEOUT_NS and len(checker.oe_rises) < 2:
+        await FallingEdge(dut.clk)
+        assert int(dut.uo_out.value) == 0x11, snapshot(dut)
+        waited += CLK_NS
+    dut.rst_n.value = 0
+    await ClockCycles(dut.clk, 4)
+    assert int(dut.uio_oe.value) == 0x42, snapshot(dut)
+    assert int(dut.uio_out.value) & 0x40 == 0, snapshot(dut)
+    assert int(dut.uo_out.value) == 0, snapshot(dut)
+    device.stop()
+    checker.stop()
+    await reload_and_receive(0xC3)
+
+
+@cocotb.test()
+async def test_ps2_p12_phase_and_timing(dut):
+    """P12: divider phases, minimum setup and minimum CLK LOW."""
+    from ps2_device import Ps2Frame
+
+    phases = (0.0, 1.0, 3.5, 7.0, 11.0, 19.0)
+    first = True
+    for phase in phases:
+        driver, device, checker = await start_ps2(
+            dut,
+            phase_ns=phase,
+            start_clock_first=first,
+        )
+        first = False
+        high_ns = 40_000.0 if phase == 7.0 else 30_000.0
+        low_ns = 35_000.0 if phase == 7.0 else 30_000.0
+        setup_ns = 12_000.0 if phase == 7.0 else 5_000.0
+        device.offer(Ps2Frame(0x96, high_ns=high_ns, low_ns=low_ns, setup_ns=setup_ns))
+        retired = await collect_ps2_bytes(driver, checker, 1)
+        assert retired == [0x96]
+        await wait_ps2_frames(device, 1)
+        frames = checker.frames()
+        assert frames and frames[0]["valid"]
+        checker.check_device_timing(frames[0])
+        await stop_ps2(device, checker)
+        dut.rst_n.value = 0
+        await ClockCycles(dut.clk, 3)
+
+
+@cocotb.test()
+async def test_ps2_p13_p15_inhibition_and_restart(dut):
+    """P13-P15: open-drain inhibition, 160 us OE, 50 us restart."""
+    from ps2_device import Ps2Frame
+
+    driver, device, checker = await start_ps2(dut)
+    device.offer(Ps2Frame(0x12, high_ns=35_000.0, low_ns=35_000.0, setup_ns=5_000.0))
+    device.offer(Ps2Frame(0x34, high_ns=35_000.0, low_ns=35_000.0, setup_ns=5_000.0))
+    retired = await collect_ps2_bytes(driver, checker, 2)
+    assert retired == [0x12, 0x34]
+    duration = checker.check_nominal_inhibition()
+    assert duration + 20.0 >= 160_000.0
+    assert len(device.started) >= 2
+    release = checker.oe_falls[0]
+    rise = next(stamp for stamp in checker.clk_rises if stamp + 1e-9 >= release)
+    start_data = float(device.started[1]["start_data_ns"])
+    start_fall = float(device.started[1]["start_fall_ns"])
+    checker.check_restart(rise, start_data, start_fall)
+    saw_device_release = False
+    saw_asic_hold = False
+    saw_false_rise = False
+    for sample in checker.samples:
+        stamp = float(sample["time_ns"])
+        if stamp < checker.oe_rises[0] or stamp >= release:
+            continue
+        if int(sample["clk_oe"]) and int(sample["clk"]) == 0:
+            saw_asic_hold = True
+        if int(sample["clk"]) == 1:
+            saw_false_rise = True
+    for sample in device.samples:
+        stamp = float(sample["time_ns"])
+        if (
+            checker.oe_rises[0] <= stamp <= release
+            and int(sample["device_clk"]) == 1
+            and int(sample["clk"]) == 0
+        ):
+            saw_device_release = True
+    assert saw_asic_hold
+    assert not saw_false_rise, "resolved CLK rose while ASIC inhibition was active"
+    assert saw_device_release, "device did not release CLK while ASIC held the line LOW"
+    await stop_ps2(device, checker)
+
+
+@cocotb.test()
+async def test_ps2_stop_mutation(dut):
+    """Negative test: bypassed stop validation publishes a malformed frame."""
+    from ps2_checker import Ps2CheckError
+    from ps2_device import Ps2Frame
+
+    image = bytearray(ps2_image())
+    offset = 2 + 2 * 21
+    image[offset] = 23
+    image[offset + 1] = 0x00
+    driver, device, checker = await start_ps2(dut, image=bytes(image))
+    device.offer(Ps2Frame(0x3C, stop=0, high_ns=40_000.0, low_ns=40_000.0))
+    waited = 0.0
+    published = False
+    while waited <= PS2_TIMEOUT_NS:
+        checker.raise_if_failed()
+        if checker.publications:
+            published = True
+            break
+        await FallingEdge(dut.clk)
+        waited += CLK_NS
+    assert published, "bypassed stop validation did not publish"
+    rejected = False
+    message = ""
+    try:
+        frames = checker.frames()
+        expected = [int(frame["payload"]) for frame in frames if frame["valid"]]
+        checker.check_publications(expected)
+    except Ps2CheckError as exc:
+        rejected = True
+        message = str(exc)
+    assert rejected, "checker accepted a malformed-stop publication"
+    assert "RX publications" in message, message
+    await stop_ps2(device, checker)
+
+
+@cocotb.test()
+async def test_ps2_inhibit_mutation(dut):
+    """Negative test: shortened CLK inhibition is caught by the OE checker."""
+    from ps2_checker import Ps2CheckError
+    from ps2_device import Ps2Frame
+
+    image = bytearray(ps2_image())
+    offset = 2 + 2 * 23
+    word = image[offset] | (image[offset + 1] << 8)
+    word = (word & ~0x1F00) | (0 << 8)
+    image[offset] = word & 0xFF
+    image[offset + 1] = (word >> 8) & 0xFF
+    driver, device, checker = await start_ps2(dut, image=bytes(image))
+    device.offer(Ps2Frame(0x81, high_ns=40_000.0, low_ns=40_000.0))
+    await wait_ps2_publications(checker, 1)
+    rejected = False
+    message = ""
+    try:
+        checker.check_nominal_inhibition()
+    except Ps2CheckError as exc:
+        rejected = True
+        message = str(exc)
+    assert rejected, "shortened inhibition was accepted"
+    assert "CLK OE duration" in message, message
+    await retire_ps2(driver, checker, 0x81)
+    await stop_ps2(device, checker)
