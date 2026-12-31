@@ -107,6 +107,29 @@ module host_load_ctrl_tb;
     wire _unused = &{din_ready, din_consume, isr, rx_data, rx_valid, rx_read_accept,
                      rx_ack_sync, 1'b0};
 
+    cdc_startup_chk u_cdc_chk (
+        .clk(clk), .rst_n(rst_n), .rst_n_int(rst_n_int),
+        .tx_req_async(req_async), .rx_ack_async(rx_ack_async),
+        .tx_req_sync(req_sync), .rx_ack_sync(rx_ack_sync),
+        .host_ready(host_ready), .load_wr_stb(load_wr_stb),
+        .tx_accept(1'b0), .rx_read_accept(rx_read_accept)
+    );
+    load_exec_chk u_load_chk (
+        .clk(clk), .rst_n_int(rst_n_int), .host_ready(host_ready),
+        .req_sync(req_sync), .load_wr_stb(load_wr_stb), .host_ack(load_ack),
+        .run(run), .load_complete(load_complete), .nwritten(u_pio.nwritten),
+        .tx_full(1'b0), .tx_accept(1'b0), .pc(u_pio.pc), .tick(u_pio.tick)
+    );
+    pio_exec_chk u_pio_chk (
+        .clk(clk), .rst_n(rst_n_int), .run(run),
+        .div_reg(u_pio.div_reg), .div_lim(u_pio.div_lim), .div_cnt(u_pio.div_cnt),
+        .tick(u_pio.tick), .use_prep(u_pio.use_prep), .pc(u_pio.pc),
+        .x_reg(u_pio.x_reg), .osr(u_pio.osr), .isr(isr), .pins(pins),
+        .pindirs(pindirs), .hold(u_pio.hold), .rx_data(rx_data),
+        .rx_valid(rx_valid), .din_valid(1'b0), .din_consume(din_consume),
+        .take_din(u_pio.take_din)
+    );
+
     initial clk = 1'b0;
     always #(CLK_NS/2) clk <= ~clk;
 

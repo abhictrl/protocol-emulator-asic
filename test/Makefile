@@ -15,7 +15,12 @@ SIM_BUILD        = sim_build/rtl
 ifeq ($(SIM),icarus)
 COMPILE_ARGS    += -g2012
 endif
+ifeq ($(SIM),verilator)
+COMPILE_ARGS    += --assert
+endif
 VERILOG_SOURCES += $(addprefix $(SRC_DIR)/,$(PROJECT_SOURCES))
+# Simulation-only H7 checkers. Not part of synthesis or gate-level sources.
+VERILOG_SOURCES += $(PWD)/../tb/cdc_startup_chk.sv $(PWD)/../tb/load_exec_chk.sv $(PWD)/../tb/tx_buf_chk.sv $(PWD)/../tb/rx_path_chk.sv $(PWD)/../tb/pio_exec_chk.sv $(PWD)/../tb/shell_pin_chk.sv $(PWD)/../tb/shell_h7_chk.sv
 
 else
 

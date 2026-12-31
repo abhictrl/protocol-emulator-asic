@@ -55,6 +55,16 @@ module pio_sm_tb;
 
     wire _unused_load_complete = &{load_complete, din_consume, rx_read_accept};
 
+    pio_exec_chk u_pio_chk (
+        .clk(clk), .rst_n(rst_n), .run(1'b1),
+        .div_reg(dut.div_reg), .div_lim(dut.div_lim), .div_cnt(dut.div_cnt),
+        .tick(dut.tick), .use_prep(dut.use_prep), .pc(dut.pc),
+        .x_reg(dut.x_reg), .osr(dut.osr), .isr(isr), .pins(pins),
+        .pindirs(pindirs), .hold(dut.hold), .rx_data(rx_data),
+        .rx_valid(rx_valid), .din_valid(din_valid), .din_consume(din_consume),
+        .take_din(dut.take_din)
+    );
+
     // 50 MHz. Nonblocking so Verilator 5.032 -Wall does not fail on BLKSEQ.
     initial clk = 1'b0;
     always #10 clk <= ~clk;

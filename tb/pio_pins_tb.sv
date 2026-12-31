@@ -51,6 +51,16 @@ module pio_pins_tb;
     wire _unused = &{din_ready, din_consume, rx_data, rx_valid, rx_read_accept,
                      load_complete, 1'b0};
 
+    pio_exec_chk u_pio_chk (
+        .clk(clk), .rst_n(rst_n), .run(run),
+        .div_reg(dut.div_reg), .div_lim(dut.div_lim), .div_cnt(dut.div_cnt),
+        .tick(dut.tick), .use_prep(dut.use_prep), .pc(dut.pc),
+        .x_reg(dut.x_reg), .osr(dut.osr), .isr(isr), .pins(pins),
+        .pindirs(pindirs), .hold(dut.hold), .rx_data(rx_data),
+        .rx_valid(rx_valid), .din_valid(1'b0), .din_consume(din_consume),
+        .take_din(dut.take_din)
+    );
+
     initial clk = 1'b0;
     always #(CLK_NS/2) clk <= ~clk;
 

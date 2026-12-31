@@ -40,6 +40,24 @@ module tt_um_tb;
         .rst_n  (rst_n)
     );
 
+    shell_h7_chk u_h7_chk (
+        .clk(clk), .rst_n(rst_n), .ui_in(ui_in), .uo_out(uo_out),
+        .uio_in(uio_in), .uio_out(uio_out), .uio_oe(uio_oe),
+        .rst_n_int(dut.rst_n_int), .req_sync(dut.req_sync),
+        .rx_ack_sync(dut.rx_ack_sync), .host_ready(dut.host_ready),
+        .load_wr_stb(dut.load_wr_stb), .host_ack(dut.host_ack), .run(dut.run),
+        .tx_accept(dut.tx_accept), .tx_data(dut.tx_data), .tx_full(dut.tx_full),
+        .din_ready(dut.din_ready), .din_consume(dut.din_consume),
+        .rx_valid(dut.rx_valid), .rx_read(dut.rx_read),
+        .rx_read_accept(dut.rx_read_accept), .rx_full(dut.rx_full),
+        .rx_data(dut.rx_data), .load_complete(dut.load_complete),
+        .nwritten(dut.u_pio.nwritten), .pc(dut.u_pio.pc), .x_reg(dut.u_pio.x_reg),
+        .osr(dut.u_pio.osr), .isr(dut.isr), .pins(dut.pins), .pindirs(dut.pindirs),
+        .hold(dut.u_pio.hold), .div_reg(dut.u_pio.div_reg), .div_lim(dut.u_pio.div_lim),
+        .div_cnt(dut.u_pio.div_cnt), .tick(dut.u_pio.tick), .use_prep(dut.u_pio.use_prep),
+        .take_din(dut.u_pio.take_din)
+    );
+
     initial clk = 1'b0;
     always #(CLK_NS/2) clk <= ~clk;
 

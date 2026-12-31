@@ -43,6 +43,20 @@ module host_cdc_tb;
         .host_ready   (host_ready)
     );
 
+    cdc_startup_chk u_cdc_chk (
+        .clk(clk),
+        .rst_n(rst_n),
+        .rst_n_int(rst_n_int),
+        .tx_req_async(tx_req_async),
+        .rx_ack_async(rx_ack_async),
+        .tx_req_sync(tx_req_sync),
+        .rx_ack_sync(rx_ack_sync),
+        .host_ready(host_ready),
+        .load_wr_stb(1'b0),
+        .tx_accept(1'b0),
+        .rx_read_accept(1'b0)
+    );
+
     initial clk = 1'b0;
     always #(CLK_NS/2) clk <= ~clk;
 

@@ -17,7 +17,100 @@ Tiny Tapeout cocotb ([test/test.py](../test/test.py), [test/tb.v](../test/tb.v))
 
 Gate-level cocotb for commit `d7de6f3` passed 19/19 tests in [GitHub Actions run 52067725208](https://github.com/abhictrl/protocol-emulator-asic/actions/runs/52067725208). The downloaded `gatelevel_test_results/results.xml` lists those 19 passing test cases, including UART RX U01–U10. A UART transmit waveform drawn from that run's `tb.fst` is [img/uart_tx_gls_d7de6f3.svg](img/uart_tx_gls_d7de6f3.svg).
 
-This is directed and lightly random simulation. It is not formal verification. Assertions and formal checks are Milestone 3.
+This is directed and lightly random simulation. It is not formal verification. H7 adds simulation-only SystemVerilog assertions and conservation checkers. Formal proof remains deferred.
+
+## H7 simulation assertions and conservation checkers
+
+Reusable checker modules live under `tb/` and are compiled only into RTL simulation targets. They are not listed in `info.yaml`, `src/config.json`, or the synthesizable source list. Gate-level cocotb defines `GL_TEST` and does not compile these files, because the integrated checkers use hierarchical probes that a netlist does not preserve.
+
+`shell_h7_chk` instantiates the group checkers for the Tiny Tapeout shell. Standalone benches instantiate only the checkers that match the modules under test. Existing directed checks and the standalone load/TX/RX monitors remain in place; the new modules add continuous, reusable observation rather than replacing those benches.
+
+| Module | Role |
+| --- | --- |
+| `tb/cdc_startup_chk.sv` | Independent fill and idle reconstruction; no capture before qualification |
+| `tb/load_exec_chk.sv` | Storage accepts versus completed load handshakes; execution entry |
+| `tb/tx_buf_chk.sv` | TX occupancy, consume event, `din_ready` delay, conservation |
+| `tb/rx_path_chk.sv` | RX presentation, retirement, inferred-push conservation |
+| `tb/pio_exec_chk.sv` | Divider, preview, hold, pause; no instruction decoder |
+| `tb/shell_pin_chk.sv` | Shell pin ownership and reset `uio_oe = 8'h42` |
+| `tb/shell_h7_chk.sv` | Integrated wrapper used by `tb/tt_um_tb.sv` and RTL `test/tb.v` |
+
+### Sampling and reset conventions
+
+The DUT samples asynchronous host controls and `run` on `posedge clk`. The CDC checker reconstructs synchronizer fill and idle qualification from those posedge samples. Consequence checks observe settled DUT outputs on `negedge clk`. The engine checker captures `run` on `posedge clk` so a same-negedge bench update cannot race the completed cycle. `tb/pio_trace_tb.sv` updates the next drive vector 1 ns after the negedge compare for the same reason.
+
+Concurrent SVA properties are clocked on `negedge clk` and compiled only under Verilator. Asynchronous reset assertion clears checker history immediately. Reset-output consequences are checked on a later settled `negedge clk` sample so the check does not race nonblocking reset updates.
+
+Combinational events such as `din_consume`, `tx_accept` and `rx_read_accept` are sampled during the cycle in which they are true. Occupancy consequences appear on the following settled sample. `tick` is the combinational indication of the upcoming committing edge.
+
+### Property inventory
+
+| Group | Representative names | Spec mapping |
+| --- | --- | --- |
+| A. Reset and startup | `A_RESET_HOST_READY`, `A_FILL_READY`, `A_READY_EARLY`, `A_READY_LATE`, `A_QUAL_STICKY`, `A_STARTUP_LOAD` | HOST_INTERFACE_SPEC §§3.1–3.3, 10.2 |
+| B. Load and entry | `B_STB_WIDTH`, `B_REQ_DUP`, `B_REQ_STROBE`, `B_STORAGE_REQ`, `B_ACK_HOLD`, `B_RUN_COUNT`, `B_ENTRY_TX`, `B_HELD_FINAL` | §§4.2–4.4, 10.2 |
+| C. TX buffer | `C_ACCEPT_FULL`, `C_CONSUME_EVENT`, `C_PREVIEW_CONSUME`, `C_OCC_CLEAR`, `C_DIN_READY`, `C_REFILL`, `C_CONSERVE` | §§5.1–5.3, 10.2 |
+| D. RX path | `D_VALID_HOLD`, `D_VALID_DROP`, `D_WAIT_ACK_PRESENT`, `D_RETIRE_ACK`, `D_REUSE`, `D_READ_ACCEPT`, `D_CONSERVE` | §§6.1–6.3, 10.2 |
+| E. Engine | `E_DIV0`, `E_DIV_NORM`, `E_FIRST_TICK`, `E_DIV_TIMING`, `E_PREVIEW_COMMIT`, `E_HOLD_DEC`, `E_PAUSE_PREP` | ISA divider/preview rules; §4.4 |
+| F. Shell pins | `F_OE_REQ`, `F_OE_ACK`, `F_RESET_OE`, `F_LOAD_PROTO`, `F_UO_RX` | pin contract and §3.1 |
+
+The CDC checker independently requires two genuine fill samples and two consecutive idle observations, restarts idle counting after an interrupt, and requires DUT `host_ready` to rise at that independent qualification point and remain high until reset. It does not use DUT `host_ready` as the qualification reference.
+
+The RX checker requires a valid presentation to remain valid until synchronized ACK, withdraws valid on the following settled sample independently of tick, holds presented data through ACK withdrawal, forbids retirement before ACK-high then ACK-low, forbids buffer reuse and new presentation while ACK is still high, and checks `rx_read_accept` in both directions. Same-tick replacement and retirement without replacement remain legal. Reset aborts these obligations.
+
+RX push counts in `rx_path_chk` are inferred from occupancy rises, including same-tick replacement. That identity is not independent evidence that a `push` instruction executed. Internal consume and retirement counts use hierarchical probes; a pin-only monitor cannot observe them.
+
+### Applicable simulation targets
+
+| Target | Checkers executed |
+| --- | --- |
+| `make sim-host-cdc` | `cdc_startup_chk` |
+| `make sim-host-load` | CDC, load, engine |
+| `make sim-host-tx` | CDC, load, TX, engine |
+| `make sim-host-rx` | CDC, load, TX, RX, engine |
+| `make sim-pio`, `make sim-pins`, `make sim-trace` | `pio_exec_chk` |
+| `make sim-tt` | `shell_h7_chk` and all group checkers |
+| Isolated and default RTL cocotb | `shell_h7_chk` through `test/tb.v` |
+| `make lint`, `make lint-host-*` | checkers absent; synthesizable RTL only |
+| `make sim-uart` | checkers absent |
+| Gate-level cocotb | checkers absent |
+
+RTL Verilator cocotb compilation passes `--assert`. Icarus compilation keeps `-g2012` and does not receive `--assert`. Gate-level source lists exclude the checker files. Each checker prints `H7 checker enabled: <module>` at time 0.
+
+### Checker-sensitivity results
+
+Unmodified repository benches passed with the checkers enabled. Isolated scratch copies, not `src/`, were then mutated.
+
+Earlier H7 demonstrations:
+
+| Scratch fault | Detecting checker | Failure |
+| --- | --- | --- |
+| TX occupancy cleared whenever no accept occurs | `tx_buf_chk` `C_OCC_CLEAR` | `occupancy cleared without actual consumption` at 9820 ns in `host_tx_ctrl_tb` |
+| `rx_valid` driven combinationally from occupancy | `rx_path_chk` `D_VALID_PREP` | `rx_valid rose before occupancy was visible` at 10440 ns in `host_rx_ctrl_tb` |
+| Preview commits `pc` and `x` on non-tick cycles | `pio_exec_chk` `E_PREVIEW_COMMIT` | `architectural state changed on a non-committing cycle` at 13680 ns in `host_load_ctrl_tb` |
+
+Corrective-pass demonstrations:
+
+| Scratch fault | Detecting checker | Failure |
+| --- | --- | --- |
+| `rx_valid` withdrawal gated by `rx_read_accept` | `rx_path_chk` `D_VALID_DROP` | `synchronized ACK did not withdraw rx_valid independently of tick` at 10640 ns in `host_rx_ctrl_tb` |
+| `rx_read` asserted while synchronized ACK is high | `rx_path_chk` `D_RETIRE_ACK` | `retirement before synchronized ACK-high then ACK-low` at 10620 ns in `host_rx_ctrl_tb` |
+| `host_ready` asserted from `fill_seen` | `cdc_startup_chk` `A_READY_EARLY` | `host_ready asserted before independent qualification` at 140 ns in `host_cdc_tb` |
+| Load write strobe held while the request remains high | `load_exec_chk` `B_STB_SVA` | `write strobe lasted more than one sample` at 520 ns in `host_load_ctrl_tb` |
+| `use_prep` delayed by one divider count | `pio_exec_chk` `E_FIRST_TICK` | `missing or late first tick after 1 running samples` at 13640 ns in `host_load_ctrl_tb` |
+
+Each mutated design compiled. Production `src/` was not modified. The RX tick-withdrawal case matches the Section 10.4 item “drop `rx_valid` only on a tick”. The remaining Section 10.4 items stay in the later mutation campaign unless separately reproduced.
+
+### Known limitations and deferred properties
+
+- Checkers are simulation-only and are not a formal proof.
+- Icarus is not installed on this machine. Configuration inspection shows Icarus would compile the procedural checkers with `-g2012` and without `--assert`. Actual Icarus compilation was not run.
+- Gate-level simulation does not execute the internal checkers.
+- Instant-instruction preview is checked only as “no architectural commit on a non-tick cycle”; the Python decoder is not duplicated in SystemVerilog.
+- Legal earlier instant steps before a stalled instruction remain allowed; the checkers do not require PC or X to freeze whenever any instruction stalls.
+- Committed OSR is not required to equal the accepted TX byte.
+- Pin-visible TX conservation of completed handshakes remains the existing monitor/scoreboard responsibility.
+- Randomized testing, functional coverage collection, and the remaining Section 10.4 mutation campaign remain later H7 tasks.
 
 ## What the benches check
 
@@ -120,16 +213,16 @@ Shell-level UART transmit, UART receive, the RX handshake, and SPI Modes 0–3 a
 | | |
 | --- | --- |
 | Date | 2026-12-31 |
-| Command | Foundation: `make model`; `make sim-trace`; `make verify`; `make sim-host-cdc`; `make sim-host-load`; `make sim-host-tx`; `make sim-host-rx`; host helper and directed helper unit tests; isolated host-interface cocotb; default integrated cocotb with Verilator. Empty-plan scoreboard correction: host helper and directed helper unit tests; isolated host-interface cocotb; default integrated cocotb with Verilator. |
-| Lint | Verilator 5.052, `-Wall`, clean (`uart_tx`, `pio_sm`, H6 shell). Host-controller lint targets were not re-run in this session. |
+| Command | H7 assertion corrective pass: `make verify`; `make lint-host-cdc`; `make lint-host-load`; `make lint-host-tx`; `make lint-host-rx`; `make sim-host-cdc`; `make sim-host-load`; `make sim-host-tx`; `make sim-host-rx`; host helper and directed helper unit tests; isolated host-interface cocotb; default integrated cocotb with Verilator. |
+| Lint | Verilator 5.052, `-Wall`, clean (`uart_tx`, `pio_sm`, H6 shell, and the four host-controller lint targets). Checker files are excluded from those lint targets. |
 | `uart_tx_tb` (100 MHz, `CLKS_PER_BIT=868`) | `TEST PASSED`, 34 frames, 0 errors, 8680 clocks/frame, `$finish` at 3 ms |
-| `tt_um_tb` | `TEST PASSED`, 10474 checks, 0 errors; H6 load, execute, TX accept, UART frames, backpressure, reset/reload, word 31, handshake isolation, raw oversized masks, pin sampling and RX handshake |
+| `tt_um_tb` | `TEST PASSED`, 10474 checks, 0 errors; H6 load, execute, TX accept, UART frames, backpressure, reset/reload, word 31, handshake isolation, raw oversized masks, pin sampling and RX handshake. `shell_h7_chk` executed. |
 | `pio_sm_tb` (50 MHz, divider 434) | `TEST PASSED`, 11 standalone engine frames |
 | `pio_pins_tb` | `TEST PASSED`, 134 checks, 0 errors |
 | `pio_trace_tb` | `TEST PASSED`, 7574 model/RTL clocks |
 | Python model | seven directed TX bytes and three consecutive TX frames; reset image matched; 71 unit tests passed |
-| Local cocotb RTL | Verilator 5.052, Python 3.13, cocotb 2.0.1: 48 shell tests passed, including UART RX, SPI, I2C and PS/2. `results.xml` checked with `cocotb_tools.check_results`. |
-| H6 directed host-interface | 18 passing tests: D01, D02, D05, D06, D07, D08, D09, D10, D11, D12, D13, and RX R01, R02, R03/R04/R09, R05, R06/R07, R10, R11. `results.xml` checked with `cocotb_tools.check_results`. |
+| Local cocotb RTL | Verilator 5.052, Python 3.13, cocotb 2.0.1: 48 shell tests passed, including UART RX, SPI, I2C and PS/2. `results.xml` listed 48 tests and 0 failures. `shell_h7_chk` executed. |
+| H6 directed host-interface | 18 passing tests: D01, D02, D05, D06, D07, D08, D09, D10, D11, D12, D13, and RX R01, R02, R03/R04/R09, R05, R06/R07, R10, R11. `results.xml` listed 18 tests and 0 failures. `shell_h7_chk` executed. |
 | `host_cdc_tb` | `TEST PASSED`, 158 checks, 0 errors |
 | `host_load_ctrl_tb` | `TEST PASSED`, 1714 checks, 0 errors; 66 strobes, 66 storage operations, 66 completed handshakes |
 | `host_tx_ctrl_tb` | `TEST PASSED`, 185 checks, 0 errors |
@@ -138,7 +231,7 @@ Shell-level UART transmit, UART receive, the RX handshake, and SPI Modes 0–3 a
 | UART RX shell cases | U01 idle, U02 valid frames, U03 false start, U04 framing error, U05 extended low, U06 back-to-back, U07 phase and ±2% baud at 115200, U08 9600/57600/115200, U09 backpressure, U10 reset during reception |
 | SPI Mode 0 shell cases | S01 initialization, S02 TX starvation, S03–S10 directed Mode 0 payloads and timing, S11 peripheral delays, S12 consecutive transactions, S13 RX backpressure, S14 mid-transaction reset, S15 2.5 MHz and 1.25 MHz |
 | SPI Modes 1–3 shell cases | directed payloads at 2.5 MHz and 1.25 MHz, configured delays, backpressure, and mid-transfer reset |
-| Icarus cocotb | not run locally; `iverilog` is not installed on this machine |
+| Icarus cocotb | not run locally; `iverilog` is not installed on this machine. Dry-run inspection: Icarus compile uses `-g2012` and does not pass `--assert`; Verilator compile passes `--assert`. |
 | Independent review, 2026-12-27 | Separate from the local Verilator runs. Icarus Verilog 12.0, cocotb 2.0.1: default cocotb 19/19, isolated host-interface 18/18, Python assembler/model 20/20, host helper unit tests 41/41. Strengthened 9.25-bit UART RX publication guard: 10/10 UART RX tests passed in a scratch copy. |
 | Yosys synthesis sanity | not run; `yosys` is not installed on this machine |
 | GDS / Precheck / GLS | Commit `d7de6f3` passed `gds`, `precheck`, `gl_test`, and `viewer` in [run 52067725208](https://github.com/abhictrl/protocol-emulator-asic/actions/runs/52067725208). Worst setup slack +0.5951 ns, worst hold slack +0.1844 ns, zero setup and hold violations, 6,523 standard cells, 103,265 µm² standard-cell area, 8.547% utilization, Magic DRC/LVS/antenna pass, precheck pass, gate-level cocotb 19/19. Two max-fanout violations remain. Dedicated CDC and asynchronous-interface timing review remain pending. `754b74d` remains the previous pin-engine physical record. |
