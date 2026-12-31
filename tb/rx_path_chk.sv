@@ -138,8 +138,8 @@ module rx_path_chk (
             end
 
             if (hist_valid &&
-                ((inferred_pushes + (!full_d && rx_full) + (accept_d && rx_full))
-                 - (retired_rx + accept_d) != int'(rx_full)))
+                ((inferred_pushes + int'(!full_d && rx_full) + int'(accept_d && rx_full))
+                 - (retired_rx + int'(accept_d)) != int'(rx_full)))
                 $fatal(1, "D_CONSERVE: inferred_pushes-retired_rx mismatch occupancy=%0b",
                        rx_full);
 

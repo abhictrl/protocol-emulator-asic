@@ -106,9 +106,9 @@ module tx_buf_chk (
                 end
             end
 
-            if (hist_valid && ((accepted_tx + accept_d) - (consumed_tx + consume_d) != int'(tx_full)))
+            if (hist_valid && ((accepted_tx + int'(accept_d)) - (consumed_tx + int'(consume_d)) != int'(tx_full)))
                 $fatal(1, "C_CONSERVE: accepted_tx-consumed_tx=%0d occupancy=%0b",
-                       (accepted_tx + accept_d) - (consumed_tx + consume_d), tx_full);
+                       (accepted_tx + int'(accept_d)) - (consumed_tx + int'(consume_d)), tx_full);
 
             full_d     <= tx_full;
             ack_d      <= host_ack;
