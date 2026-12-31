@@ -258,6 +258,233 @@ class ScoreboardHandshakeTests(unittest.TestCase):
                 board.check_all()
 
 
+class ResetEpochIntegrityTests(unittest.TestCase):
+    CHANNELS = ("load", "tx", "rx")
+
+    def _expect(self, board: HostScoreboard, channel: str, payload) -> None:
+        getattr(board, f"expect_{channel}")(payload)
+
+    def _request(self, board: HostScoreboard, channel: str) -> None:
+        board.observe_pins(channel, True, False)
+
+    def _accept(self, board: HostScoreboard, channel: str, payload: int) -> None:
+        board.observe_pins(channel, True, False)
+        board.observe_pins(channel, True, True, payload)
+
+    def _complete(self, board: HostScoreboard, channel: str, payload: int) -> None:
+        self._accept(board, channel, payload)
+        board.observe_pins(channel, False, True)
+        board.observe_pins(channel, False, False)
+
+    def test_correct_completed_prefix_followed_by_reset(self):
+        for channel in self.CHANNELS:
+            with self.subTest(channel=channel):
+                board = HostScoreboard(seed=70)
+                self._expect(board, channel, [0xA5, 0x5A])
+                self._complete(board, channel, 0xA5)
+                board.begin_epoch()
+                self.assertEqual(board.epoch, 1)
+                self.assertEqual(board.observed(channel), [])
+                self.assertEqual(board.closed_epochs[-1]["channels"][channel]["accepts"], [0xA5])
+                board.check_all()
+
+    def test_incorrect_completed_payload_followed_by_reset(self):
+        board = HostScoreboard(seed=71)
+        board.expect_tx([0xA5])
+        self._complete(board, "tx", 0x33)
+        with self.assertRaises(ScoreboardError) as ctx:
+            board.begin_epoch()
+        self.assertIn("mismatch", str(ctx.exception).lower() + " corrupt")
+        self.assertEqual(board.observed("tx"), [0x33])
+        self.assertEqual(board.expected["tx"], [0xA5])
+        with self.assertRaises(ScoreboardError):
+            board.check_all()
+
+        for channel in ("load", "rx"):
+            with self.subTest(channel=channel):
+                other = HostScoreboard(seed=72)
+                self._expect(other, channel, [0xA5])
+                self._complete(other, channel, 0x33)
+                with self.assertRaises(ScoreboardError):
+                    other.begin_epoch()
+                self.assertEqual(other.observed(channel), [0x33])
+
+    def test_incorrect_accepted_payload_followed_by_reset(self):
+        for channel in self.CHANNELS:
+            with self.subTest(channel=channel):
+                board = HostScoreboard(seed=73)
+                self._expect(board, channel, [0xA5])
+                self._accept(board, channel, 0x33)
+                self.assertTrue(board.channels[channel].outstanding_accept)
+                self.assertEqual(board.channels[channel].completions, 0)
+                with self.assertRaises(ScoreboardError):
+                    board.begin_epoch()
+                self.assertEqual(board.observed(channel), [0x33])
+                self.assertEqual(board.channels[channel].completions, 0)
+
+    def test_request_aborted_before_acceptance(self):
+        for channel in self.CHANNELS:
+            with self.subTest(channel=channel):
+                board = HostScoreboard(seed=74)
+                self._expect(board, channel, [0xA5])
+                self._request(board, channel)
+                board.begin_epoch()
+                self.assertTrue(board.aborted)
+                self.assertIn("aborted in phase request", board.aborted[-1])
+                self.assertEqual(board.observed(channel), [])
+                board.check_all()
+
+    def test_accepted_handshake_aborted_before_return_to_idle(self):
+        for channel in self.CHANNELS:
+            with self.subTest(channel=channel):
+                board = HostScoreboard(seed=75)
+                self._expect(board, channel, [0xA5])
+                self._accept(board, channel, 0xA5)
+                self.assertEqual(board.channels[channel].completions, 0)
+                board.begin_epoch()
+                self.assertTrue(board.aborted)
+                self.assertIn("aborted in phase ack", board.aborted[-1])
+                closed = board.closed_epochs[-1]["channels"][channel]
+                self.assertEqual(closed["accepts"], [0xA5])
+                self.assertEqual(closed["completions"], 0)
+                self.assertTrue(closed["outstanding_accept"])
+                board.check_all()
+
+    def test_partial_planned_sequence_followed_by_reset(self):
+        for channel in self.CHANNELS:
+            with self.subTest(channel=channel):
+                board = HostScoreboard(seed=76)
+                self._expect(board, channel, [0x11, 0x22, 0x33])
+                self._complete(board, channel, 0x11)
+                board.begin_epoch()
+                self.assertEqual(board.closed_epochs[-1]["expected"][channel], [0x11, 0x22, 0x33])
+                board.check_all()
+
+    def test_repeated_reset_epochs(self):
+        board = HostScoreboard(seed=77)
+        board.expect_tx([0x10])
+        self._complete(board, "tx", 0x10)
+        board.begin_epoch()
+        board.expect_load([0x20, 0x21])
+        self._complete(board, "load", 0x20)
+        board.begin_epoch()
+        board.expect_rx([0x30])
+        self._request(board, "rx")
+        board.begin_epoch()
+        self.assertEqual(board.epoch, 3)
+        self.assertEqual(len(board.closed_epochs), 3)
+        self.assertEqual(board.closed_epochs[0]["channels"]["tx"]["accepts"], [0x10])
+        self.assertEqual(board.closed_epochs[1]["channels"]["load"]["accepts"], [0x20])
+        self.assertTrue(any("rx aborted" in item for item in board.aborted))
+        board.check_all()
+
+    def test_successful_fresh_transactions_after_legitimate_reset(self):
+        board = HostScoreboard(seed=78)
+        board.expect_tx([0xA5])
+        self._complete(board, "tx", 0xA5)
+        board.begin_epoch()
+        board.expect_load([0x01, 0x02])
+        self._complete(board, "load", 0x01)
+        self._complete(board, "load", 0x02)
+        board.expect_tx([0x3C])
+        self._complete(board, "tx", 0x3C)
+        board.expect_rx([0x81])
+        self._complete(board, "rx", 0x81)
+        board.check_all()
+        self.assertEqual(board.observed("load"), [0x01, 0x02])
+        self.assertEqual(board.observed("tx"), [0x3C])
+        self.assertEqual(board.observed("rx"), [0x81])
+        self.assertEqual(board.closed_epochs[0]["channels"]["tx"]["accepts"], [0xA5])
+
+    def test_unplanned_observation_can_still_reset_without_a_payload_plan(self):
+        board = HostScoreboard(seed=79)
+        self._complete(board, "load", 0x22)
+        board.begin_epoch()
+        self.assertEqual(board.observed("load"), [])
+        board.check_all()
+
+    def test_explicit_empty_plan_with_no_accepts_succeeds(self):
+        for channel in self.CHANNELS:
+            with self.subTest(channel=channel):
+                board = HostScoreboard(seed=80)
+                self._expect(board, channel, [])
+                board.begin_epoch()
+                self.assertEqual(board.epoch, 1)
+                self.assertEqual(board.observed(channel), [])
+                self.assertEqual(board.closed_epochs[-1]["expected"][channel], [])
+                self.assertTrue(board.closed_epochs[-1]["plan_registered"][channel])
+                self.assertFalse(board.plan_registered[channel])
+                board.check_all()
+
+    def test_explicit_empty_plan_rejects_unexpected_completed_transaction(self):
+        for channel in self.CHANNELS:
+            with self.subTest(channel=channel):
+                board = HostScoreboard(seed=81)
+                self._expect(board, channel, [])
+                self._complete(board, channel, 0x5A)
+                with self.assertRaises(ScoreboardError):
+                    board.begin_epoch()
+                self.assertEqual(board.epoch, 0)
+                self.assertEqual(board.observed(channel), [0x5A])
+                self.assertEqual(board.expected[channel], [])
+                with self.assertRaises(ScoreboardError):
+                    board.check_all()
+
+    def test_explicit_empty_plan_rejects_accepted_incomplete_transaction(self):
+        for channel in self.CHANNELS:
+            with self.subTest(channel=channel):
+                board = HostScoreboard(seed=82)
+                self._expect(board, channel, [])
+                self._accept(board, channel, 0x5A)
+                self.assertTrue(board.channels[channel].outstanding_accept)
+                self.assertEqual(board.channels[channel].completions, 0)
+                with self.assertRaises(ScoreboardError):
+                    board.begin_epoch()
+                self.assertEqual(board.epoch, 0)
+                self.assertEqual(board.observed(channel), [0x5A])
+                self.assertEqual(board.channels[channel].completions, 0)
+
+    def test_unregistered_plan_still_permits_reset(self):
+        for channel in self.CHANNELS:
+            with self.subTest(channel=channel):
+                board = HostScoreboard(seed=83)
+                self._complete(board, channel, 0x22)
+                board.begin_epoch()
+                self.assertEqual(board.observed(channel), [])
+                board.check_all()
+
+    def test_plan_registration_does_not_leak_into_subsequent_epochs(self):
+        for channel in self.CHANNELS:
+            with self.subTest(channel=channel):
+                board = HostScoreboard(seed=84)
+                self._expect(board, channel, [])
+                board.begin_epoch()
+                self.assertTrue(board.closed_epochs[-1]["plan_registered"][channel])
+                self.assertFalse(board.plan_registered[channel])
+                self._complete(board, channel, 0x33)
+                board.begin_epoch()
+                self.assertEqual(board.epoch, 2)
+                self.assertFalse(board.closed_epochs[-1]["plan_registered"][channel])
+                self.assertEqual(board.observed(channel), [])
+                board.check_all()
+
+    def test_failed_empty_plan_validation_preserves_original_evidence(self):
+        for channel in self.CHANNELS:
+            with self.subTest(channel=channel):
+                board = HostScoreboard(seed=85)
+                self._expect(board, channel, [])
+                self._complete(board, channel, 0x7E)
+                with self.assertRaises(ScoreboardError) as ctx:
+                    board.begin_epoch()
+                self.assertEqual(board.epoch, 0)
+                self.assertEqual(board.observed(channel), [0x7E])
+                self.assertEqual(board.expected[channel], [])
+                self.assertEqual(board.channels[channel].completions, 1)
+                self.assertEqual(board.closed_epochs, [])
+                self.assertTrue(board.plan_registered[channel])
+                self.assertIn(channel, str(ctx.exception))
+
+
 class DriverHelperTests(unittest.TestCase):
     def test_uio_owner_preserves_the_other_host_bit(self):
         async def body():

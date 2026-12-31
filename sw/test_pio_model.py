@@ -202,3 +202,24 @@ class AssemblerTests(unittest.TestCase):
         wide = Machine(raw_program([encode(0b001, 0, 0b010, 31)]), divider=2)
         wide.tick(None)
         self.assertEqual(wide.x, 31)
+
+    def test_reserved_and_invalid_set_are_previewable_instant_nops(self):
+        # Address 0 is an instant NOP, then set x, 1 / set pins, 10 / jmp 0.
+        # Divider 1 has a two-instruction budget and no preview clock.
+        # Divider >= 2 may preview the NOP and set x, then schedule set pins.
+        follow = [
+            encode(0b001, 0, 0b010, 1),  # set x, 1
+            encode(0b001, 0, 0b000, 10),  # set pins, 10
+            encode(0b000, 0, 0, 0),  # jmp 0
+        ]
+        for word0 in (0xE000, 0x20A0, 0x20C0, 0x20E0):
+            program = raw_program([word0, *follow])
+            with self.subTest(word0=f"0x{word0:04X}", divider=1):
+                machine = Machine(program, divider=1)
+                machine.tick(None)
+                self.assertEqual((machine.pc, machine.x, machine.pins), (2, 1, 0b0001))
+            for divider in (2, 5):
+                with self.subTest(word0=f"0x{word0:04X}", divider=divider):
+                    machine = Machine(program, divider=divider)
+                    machine.tick(None)
+                    self.assertEqual((machine.pc, machine.x, machine.pins), (3, 1, 10))

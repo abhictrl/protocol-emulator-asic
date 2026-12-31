@@ -106,6 +106,7 @@ class HostScoreboard:
         self.seed = seed
         self.epoch = 0
         self.expected = {"load": [], "tx": [], "rx": []}
+        self.plan_registered = {"load": False, "tx": False, "rx": False}
         self.channels = {
             "load": ChannelState("load"),
             "tx": ChannelState("tx"),
@@ -113,10 +114,29 @@ class HostScoreboard:
         }
         self.aborted: list[str] = []
         self.failures: list[str] = []
+        self.closed_epochs: list[dict] = []
 
     def begin_epoch(self) -> None:
-        """Start a new reset epoch. Outstanding pin transactions are aborted."""
+        """Start a new reset epoch. Outstanding pin transactions are aborted.
+
+        Completed or accepted payload mismatches from the closing epoch are
+        checked before any observed state is discarded. A planned sequence may
+        remain unfinished; reset may cancel those future transactions.
+        """
+        self._validate_closing_epoch()
+        snapshot = {
+            "epoch": self.epoch,
+            "expected": {name: list(payload) for name, payload in self.expected.items()},
+            "plan_registered": dict(self.plan_registered),
+            "channels": {},
+        }
         for channel in self.channels.values():
+            snapshot["channels"][channel.name] = {
+                "phase": channel.phase,
+                "accepts": list(channel.accepts),
+                "completions": channel.completions,
+                "outstanding_accept": channel.outstanding_accept,
+            }
             if channel.phase != PHASE_IDLE or channel.outstanding_accept:
                 self.aborted.append(
                     f"epoch {self.epoch} {channel.name} aborted in phase {channel.phase}"
@@ -127,17 +147,56 @@ class HostScoreboard:
             channel.accepts = []
             channel.completions = 0
             channel.history.append(f"epoch {self.epoch + 1} reset")
+        self.closed_epochs.append(snapshot)
         self.expected = {"load": [], "tx": [], "rx": []}
+        self.plan_registered = {"load": False, "tx": False, "rx": False}
         self.epoch += 1
+
+    def _validate_closing_epoch(self) -> None:
+        """Reject mismatches that reset must not erase.
+
+        Storage accept and four-phase completion remain distinct: an accepted
+        byte may still be aborted before return-to-idle, but its payload is
+        checked against the expected prefix when a plan exists.
+        """
+        for name, state in self.channels.items():
+            expected = self.expected[name]
+            observed = list(state.accepts)
+            if state.phase == PHASE_IDLE and not state.outstanding_accept:
+                if state.completions != len(observed):
+                    message = (
+                        f"epoch {self.epoch} {name}: {len(observed)} storage accept(s) "
+                        f"but {state.completions} completed handshake(s)"
+                    )
+                    self.failures.append(message)
+                    raise ScoreboardError(self.diagnostics(message))
+            if not self.plan_registered[name]:
+                continue
+            if len(observed) <= len(expected) and observed == expected[: len(observed)]:
+                continue
+            try:
+                compare_byte_sequences(expected, observed, f"epoch {self.epoch} {name}")
+            except ScoreboardError as exc:
+                self.failures.append(str(exc).splitlines()[0])
+                raise ScoreboardError(self.diagnostics(str(exc))) from exc
+            message = (
+                f"epoch {self.epoch} {name}: observed accepted payloads "
+                f"{_fmt_bytes(observed)} are not a prefix of expected {_fmt_bytes(expected)}"
+            )
+            self.failures.append(message)
+            raise ScoreboardError(self.diagnostics(message))
 
     def expect_load(self, payload: Iterable[int]) -> None:
         self.expected["load"] = [int(value) & 0xFF for value in payload]
+        self.plan_registered["load"] = True
 
     def expect_tx(self, payload: Iterable[int]) -> None:
         self.expected["tx"] = [int(value) & 0xFF for value in payload]
+        self.plan_registered["tx"] = True
 
     def expect_rx(self, payload: Iterable[int]) -> None:
         self.expected["rx"] = [int(value) & 0xFF for value in payload]
+        self.plan_registered["rx"] = True
 
     def observe_pins(
         self,
@@ -232,10 +291,22 @@ class HostScoreboard:
                 f"{name}: phase={state.phase} accepts={_fmt_bytes(state.accepts)} "
                 f"completions={state.completions} outstanding={state.outstanding_accept} "
                 f"backpressure_samples={state.backpressure_samples} "
-                f"expected={_fmt_bytes(self.expected[name])}"
+                f"expected={_fmt_bytes(self.expected[name])} "
+                f"plan_registered={self.plan_registered[name]}"
             )
         if self.aborted:
             lines.append("aborted: " + "; ".join(self.aborted))
         if self.failures:
             lines.append("failures: " + "; ".join(self.failures))
+        if self.closed_epochs:
+            for closed in self.closed_epochs:
+                parts = []
+                for name, state in closed["channels"].items():
+                    parts.append(
+                        f"{name} accepts={_fmt_bytes(state['accepts'])} "
+                        f"completions={state['completions']} phase={state['phase']} "
+                        f"expected={_fmt_bytes(closed['expected'][name])} "
+                        f"plan_registered={closed['plan_registered'][name]}"
+                    )
+                lines.append(f"closed epoch {closed['epoch']}: " + "; ".join(parts))
         return "\n".join(lines)

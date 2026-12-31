@@ -227,6 +227,11 @@ class Machine:
                     return "stall"
                 self.pc = (self.pc + 1) & 31
                 return "cont"
+            # Reserved opcode 111 and undefined SET destinations are instant
+            # NOPs. They advance PC during preview, matching docs/isa.md.
+            if op == 0b111 or (op == 0b001 and opa > 0b100):
+                self.pc = (self.pc + 1) & 31
+                return "cont"
             if preview:
                 return "block"
             if op == 0b001 and opa == 0b000:

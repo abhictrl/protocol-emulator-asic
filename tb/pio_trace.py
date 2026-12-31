@@ -133,12 +133,24 @@ def main():
     wrap = assemble("jmp 31\n" + "jmp 0\n" * 30 + "set pins, 7")
     pinsel = assemble("set pin 2, 1\nset pindir 3, 1\njmp pin 1, 0\nset pins, 1")
     legal, invalid, wait1 = h6_programs()
+    # Instant NOPs must be previewable: reserved opcode 111 and SET dest 101/110/111.
+    instant_nops = [
+        raw_program([
+            word0,
+            encode(0b001, 0, 0b010, 1),  # set x, 1
+            encode(0b001, 0, 0b000, 10),  # set pins, 10
+            encode(0b000, 0, 0, 0),  # jmp 0
+        ])
+        for word0 in (0xE000, 0x20A0, 0x20C0, 0x20E0)
+    ]
     for divider in (0, 1, 2, 5):
         for program in (pulls, branch, cutoff, delay, wrap, pinsel, legal):
             pin = 0b1111 if program is pinsel else 0
             trace(program, divider, [None, 0x81, 0x32, None, 0x45, 0xfe] * 8, pin_in=pin)
         load_and_run(invalid, divider, [None] * 16, pin_in=0b1111)
         load_and_run(wait1, divider, [None] * 8, pin_in=0b1111)
+        for program in instant_nops:
+            load_and_run(program, divider, [None] * 8)
     for divider in (1, 2, 5):
         trace_rx(divider, pin_high=0b1111)
 

@@ -29,7 +29,7 @@ The golden frame is `{stop, data[7:0], start}` = `{1, data, 0}`, sent from index
 - `tb/tt_um_tb.sv` (50 MHz): drives the H6 four-phase 66-byte host load, checks reset `uio_oe = 8'h42`, rejects a 65-byte image, executes an autonomous protocol-pin pattern, accepts a post-load TX byte without reloading, resets and reloads, executes word 31, checks handshake isolation while protocol pins 0–3 are driven, checks raw oversized pin masks, samples protocol pin 1, checks UART frames, identical payloads, a held TX request, delayed-pull backpressure, reset during transmission, and the external RX handshake including preparation, delayed acknowledge, held-ack backpressure, replacement, divider 434 valid withdrawal, reset abort, and TX/RX independence. The standalone engine benches still cover receive instruction behavior.
 - `tb/pio_sm_tb.sv` (50 MHz, divider 434): standalone UART image; seven directed bytes, three back-to-back frames and a fresh frame after asynchronous mid-frame reset.
 - `tb/pio_pins_tb.sv`: standalone four-bit pin checks with independent expected values. Covers legal pins 0–3, independent sampling from high physical inputs, ignored single-pin writes with retained delay, invalid `in`/`wait`/`jmp pin`, raw oversized masks, `out` preservation of pins 1–3, `set x, 31`, and reset/reload.
-- `tb/pio_trace.py` and `tb/pio_trace_tb.sv`: compare `pc`, `x`, OSR, ISR, hold, pins, directions, receive state and byte acceptance after every clock with the tick model. Exercise dividers 0 (fallback), 1, 2 and 5; pause/restart, tick-only valid, speculative rollback, consecutive pulls, instruction budget, delayed holds, excess load strobe, word 31 wrap, `wait`, `in`, `push`, `rx_read`, four-bit pin programs, and raw Section 8.3 encodings. This bench observes internal RTL state, not a gate netlist.
+- `tb/pio_trace.py` and `tb/pio_trace_tb.sv`: compare `pc`, `x`, OSR, ISR, hold, pins, directions, receive state and byte acceptance after every clock with the tick model. Exercise dividers 0 (fallback), 1, 2 and 5; pause/restart, tick-only valid, speculative rollback, consecutive pulls, instruction budget, delayed holds, excess load strobe, word 31 wrap, `wait`, `in`, `push`, `rx_read`, four-bit pin programs, raw Section 8.3 encodings, and previewable instant NOPs for reserved opcode `111` and SET destinations `101`/`110`/`111`. This bench observes internal RTL state, not a gate netlist.
 
 ## Standalone M1 UART checker
 
@@ -111,7 +111,7 @@ On 2026-12-27 three scratch copies of H6 `pio_sm.sv` were rejected. Truncated `j
 
 On 2026-12-25 the load bench rejected two scratch mutations of `host_load_ctrl.sv`: an illegal post-run write strobe, and premature withdrawal of the final acknowledge while the synchronized request remained high. Both failed protocol checks rather than a timeout. The repository RTL was not modified.
 
-Helper tests in `test/test_host_helpers.py` and `test/host_interface/test_directed_helpers.py` cover the pin-level driver, monitor, and scoreboard. `test/host_smoke/` is an isolated cocotb fixture for those helpers. The H6 directed suite in `test/host_interface/` runs against the integrated shell, including D09, D11, D13 and the RX cases.
+Helper tests in `test/test_host_helpers.py` and `test/host_interface/test_directed_helpers.py` cover the pin-level driver, monitor, and scoreboard. Reset-epoch checks keep completed or accepted payload mismatches visible after `begin_epoch()`, while unfinished planned transactions may still be cancelled by reset. An explicitly registered empty plan rejects any accepted payload at epoch close. An unregistered plan still allows unplanned observations to be discarded at reset. `test/host_smoke/` is an isolated cocotb fixture for those helpers. The H6 directed suite in `test/host_interface/` runs against the integrated shell, including D09, D11, D13 and the RX cases.
 
 Shell-level UART transmit, UART receive, the RX handshake, and SPI Modes 0–3 are locally verified. `tb/pio_sm_tb.sv` and `tb/pio_trace_tb.sv` continue to check UART frames, `pull`, `push`, and `rx_read` on the standalone engine. UART RX model checks assemble [sw/uart_rx.asm](../sw/uart_rx.asm) and generate wire timing from the requested baud, not from the receiver divider. SPI model checks assemble the Mode 0 and CPHA=1 sources through [sw/spi.py](../sw/spi.py) and reconstruct MSB-first wire order independently of the host-side byte-reversal helper.
 
@@ -119,22 +119,22 @@ Shell-level UART transmit, UART receive, the RX handshake, and SPI Modes 0–3 a
 
 | | |
 | --- | --- |
-| Date | 2026-12-27 |
-| Command | `make verify`; `make model`; `make lint-host-cdc`; `make lint-host-load`; `make lint-host-tx`; `make lint-host-rx`; `make sim-host-cdc`; `make sim-host-load`; `make sim-host-tx`; `make sim-host-rx`; default cocotb with Verilator; H6 directed host-interface tests; helper unit tests. After the SPI Mode 0 program: `make model`, `make verify`, host-interface benches, helper tests, and `(cd test && make SIM=verilator EXTRA_ARGS=--timing)`. |
-| Lint | Verilator 5.052, `-Wall`, clean (`uart_tx`, `pio_sm`, H6 shell, `host_cdc`, `host_load_ctrl`, `host_tx_ctrl`, `host_rx_ctrl`) |
+| Date | 2026-12-31 |
+| Command | Foundation: `make model`; `make sim-trace`; `make verify`; `make sim-host-cdc`; `make sim-host-load`; `make sim-host-tx`; `make sim-host-rx`; host helper and directed helper unit tests; isolated host-interface cocotb; default integrated cocotb with Verilator. Empty-plan scoreboard correction: host helper and directed helper unit tests; isolated host-interface cocotb; default integrated cocotb with Verilator. |
+| Lint | Verilator 5.052, `-Wall`, clean (`uart_tx`, `pio_sm`, H6 shell). Host-controller lint targets were not re-run in this session. |
 | `uart_tx_tb` (100 MHz, `CLKS_PER_BIT=868`) | `TEST PASSED`, 34 frames, 0 errors, 8680 clocks/frame, `$finish` at 3 ms |
 | `tt_um_tb` | `TEST PASSED`, 10474 checks, 0 errors; H6 load, execute, TX accept, UART frames, backpressure, reset/reload, word 31, handshake isolation, raw oversized masks, pin sampling and RX handshake |
 | `pio_sm_tb` (50 MHz, divider 434) | `TEST PASSED`, 11 standalone engine frames |
 | `pio_pins_tb` | `TEST PASSED`, 134 checks, 0 errors |
-| `pio_trace_tb` | `TEST PASSED`, 6162 model/RTL clocks |
-| Python model | seven directed TX bytes and three consecutive TX frames; reset image matched; 37 unit tests passed, including UART RX and SPI Modes 0–3 |
-| Local cocotb RTL | Verilator 5.052, Python 3.13, cocotb 2.0.1: 27 shell tests passed, including UART RX U01–U10, SPI Mode 0 S01–S15, and SPI Modes 1–3. |
-| H6 directed host-interface | 18 passing tests: D01, D02, D05, D06, D07, D08, D09, D10, D11, D12, D13, and RX R01, R02, R03/R04/R09, R05, R06/R07, R10, R11 |
+| `pio_trace_tb` | `TEST PASSED`, 7574 model/RTL clocks |
+| Python model | seven directed TX bytes and three consecutive TX frames; reset image matched; 71 unit tests passed |
+| Local cocotb RTL | Verilator 5.052, Python 3.13, cocotb 2.0.1: 48 shell tests passed, including UART RX, SPI, I2C and PS/2. `results.xml` checked with `cocotb_tools.check_results`. |
+| H6 directed host-interface | 18 passing tests: D01, D02, D05, D06, D07, D08, D09, D10, D11, D12, D13, and RX R01, R02, R03/R04/R09, R05, R06/R07, R10, R11. `results.xml` checked with `cocotb_tools.check_results`. |
 | `host_cdc_tb` | `TEST PASSED`, 158 checks, 0 errors |
 | `host_load_ctrl_tb` | `TEST PASSED`, 1714 checks, 0 errors; 66 strobes, 66 storage operations, 66 completed handshakes |
 | `host_tx_ctrl_tb` | `TEST PASSED`, 185 checks, 0 errors |
 | `host_rx_ctrl_tb` | `TEST PASSED`, 364 checks, 0 errors; aligned ACK-low tick retirement at divider 1 and 434; `RETIRE` reset; TX accept during a stalled RX-only `push` |
-| Host helper / directed helper | 41 passing helper tests this session |
+| Host helper / directed helper | 50 host helper tests and 6 directed helper tests passed |
 | UART RX shell cases | U01 idle, U02 valid frames, U03 false start, U04 framing error, U05 extended low, U06 back-to-back, U07 phase and ±2% baud at 115200, U08 9600/57600/115200, U09 backpressure, U10 reset during reception |
 | SPI Mode 0 shell cases | S01 initialization, S02 TX starvation, S03–S10 directed Mode 0 payloads and timing, S11 peripheral delays, S12 consecutive transactions, S13 RX backpressure, S14 mid-transaction reset, S15 2.5 MHz and 1.25 MHz |
 | SPI Modes 1–3 shell cases | directed payloads at 2.5 MHz and 1.25 MHz, configured delays, backpressure, and mid-transfer reset |
