@@ -17,7 +17,7 @@ Tiny Tapeout cocotb ([test/test.py](../test/test.py), [test/tb.v](../test/tb.v))
 
 Gate-level cocotb for commit `d7de6f3` passed 19/19 tests in [GitHub Actions run 52067725208](https://github.com/abhictrl/protocol-emulator-asic/actions/runs/52067725208). The downloaded `gatelevel_test_results/results.xml` lists those 19 passing test cases, including UART RX U01–U10. A UART transmit waveform drawn from that run's `tb.fst` is [img/uart_tx_gls_d7de6f3.svg](img/uart_tx_gls_d7de6f3.svg).
 
-This is directed and lightly random simulation. It is not formal verification. H7 adds simulation-only SystemVerilog assertions and conservation checkers. Formal proof remains deferred.
+This is directed and lightly random simulation. It is not formal verification. H7 adds simulation-only SystemVerilog assertions and conservation checkers, plus a separate randomized standalone-engine differential regression. Formal proof remains deferred. Randomized host-interface verification is a later work package.
 
 ## H7 simulation assertions and conservation checkers
 
@@ -69,6 +69,7 @@ RX push counts in `rx_path_chk` are inferred from occupancy rises, including sam
 | `make sim-host-tx` | CDC, load, TX, engine |
 | `make sim-host-rx` | CDC, load, TX, RX, engine |
 | `make sim-pio`, `make sim-pins`, `make sim-trace` | `pio_exec_chk` |
+| `make sim-rand-smoke`, `make sim-rand-ext`, `make sim-rand-replay` | `pio_exec_chk` |
 | `make sim-tt` | `shell_h7_chk` and all group checkers |
 | Isolated and default RTL cocotb | `shell_h7_chk` through `test/tb.v` |
 | `make lint`, `make lint-host-*` | checkers absent; synthesizable RTL only |
@@ -99,7 +100,14 @@ Corrective-pass demonstrations:
 | Load write strobe held while the request remains high | `load_exec_chk` `B_STB_SVA` | `write strobe lasted more than one sample` at 520 ns in `host_load_ctrl_tb` |
 | `use_prep` delayed by one divider count | `pio_exec_chk` `E_FIRST_TICK` | `missing or late first tick after 1 running samples` at 13640 ns in `host_load_ctrl_tb` |
 
-Each mutated design compiled. Production `src/` was not modified. The RX tick-withdrawal case matches the Section 10.4 item “drop `rx_valid` only on a tick”. The remaining Section 10.4 items stay in the later mutation campaign unless separately reproduced.
+Final uniqueness and tick-only withdrawal demonstrations:
+
+| Scratch fault | Detecting checker | Failure |
+| --- | --- | --- |
+| Second single-cycle load strobe while L04 holds the same request | `load_exec_chk` `B_REQ_STROBE` | `another write strobe while the same request remains outstanding` at 860 ns in `host_load_ctrl_tb` |
+| `rx_valid` withdrawal requires synchronized ACK and engine tick, divider 434, ACK away from tick | `rx_path_chk` `D_VALID_DROP` | `synchronized ACK did not withdraw rx_valid independently of tick` at 87640 ns in a scratch R05-focused `host_rx_ctrl_tb` |
+
+Each mutated design compiled. Production `src/` was not modified. The held-strobe case demonstrates width detection. The L04 duplicate-strobe case demonstrates transaction uniqueness. The divider-434 tick-only withdrawal case matches the Section 10.4 item “drop `rx_valid` only on a tick”. The remaining Section 10.4 items stay in the later mutation campaign unless separately reproduced.
 
 ### Known limitations and deferred properties
 
@@ -110,7 +118,110 @@ Each mutated design compiled. Production `src/` was not modified. The RX tick-wi
 - Legal earlier instant steps before a stalled instruction remain allowed; the checkers do not require PC or X to freeze whenever any instruction stalls.
 - Committed OSR is not required to equal the accepted TX byte.
 - Pin-visible TX conservation of completed handshakes remains the existing monitor/scoreboard responsibility.
-- Randomized testing, functional coverage collection, and the remaining Section 10.4 mutation campaign remain later H7 tasks.
+- Randomized host-interface verification and the remaining Section 10.4 mutation campaign remain later H7 tasks.
+- Randomized engine coverage of executed instruction variants is derived from a passive model-side observer. RTL evidence is limited to compared clocks, `din_ready`, `din_consume`, `rx_read_accept` and sampled PC transitions.
+
+## Randomized standalone-engine differential verification
+
+`tb/pio_rand.py` generates bounded programs and clock-level stimulus. `tb/pio_rand_tb.sv` compares the standalone `pio_sm` against the existing tick-level `Machine` in `sw/pio_model.py`. The deterministic 7574-clock `make sim-trace` regression is unchanged. These randomized targets are not part of `make verify` or GitHub Actions.
+
+The harness derives committing ticks from the programmed divider and the reset/run history. It does not read internal RTL divider or preview state to choose expected ticks. `pio_exec_chk` remains enabled.
+
+Programs contain 1–32 instruction words. Generation mixes structured families with constrained-random words: branch-heavy, scheduling chains, TX pull/shift, RX sample/push, mixed TX/RX, stalls, long instant chains, delay scheduling, PC wraparound, preview rollback, and constrained raw encodings. Required instruction classes, reserved and undefined SET NOPs, and Section 8.3 invalid pin fields are included. Boundary immediates, delays, addresses and pins are injected deliberately.
+
+Stimulus randomizes TX data and `din_valid`, protocol pin inputs, `rx_read`, run pauses, reset/reload and divider. Divider 0 is loaded as a raw zero. Large dividers, including 434 and 65535, are confined to dedicated bounded cases. Preview/tick data and pin interactions, consecutive pulls, occupied pushes, same-tick RX replacement, pause before a committing tick, and reset during execution are generated as standalone engine stress. Those pin and `rx_read` patterns are not the integrated host-interface protocol.
+
+A permanently stalled program is legal when the model predicts the same stall. Each program is bounded by a tick budget.
+
+Registered architectural state, `din_ready` and `load_complete` are compared on `negedge clk`. Combinational `din_consume` and `rx_read_accept` are sampled after stimulus is stable and before the next `posedge clk`. Speculative preview registers are not compared.
+
+Each seed/program pair uses an independent RNG, so replaying one program does not depend on earlier programs.
+
+```sh
+make sim-rand-smoke
+make sim-rand-ext
+make sim-rand-replay MODE=smoke SEED=1 PROGRAM=1 TICKS=128
+make sim-rand-replay MODE=extended SEED=37 PROGRAM=6 TICKS=256
+make sim-rand-replay DEDICATED=2
+```
+
+Smoke uses 5 seeds, 5 programs per seed and 128 ticks per program, plus four dedicated divider cases. Extended uses 100 seeds, 10 programs per seed and 256 ticks per program, plus the same dedicated cases. Extended mode uses the extended divider table, including divider 32. Replay must pass the original mode, tick budget and dedicated-case identity.
+
+### Counter definitions
+
+Coverage includes every generated program, the four dedicated divider cases, reset/reload episodes and program-boundary clocks.
+
+| Counter | Definition | Sample point | Scope |
+| --- | --- | --- | --- |
+| `model_pull_consume` | `Machine.tick()` returned true | committing tick | all executed programs |
+| `model_pull_success` / `model_pull_stall` | committed pull outcome from the passive observer | committing tick | once per committed pull attempt |
+| RTL `din_consume` | pre-edge combinational consume | before committing `posedge clk` | every compared clock |
+| RTL `din_ready` | registered consume pulse | following `negedge clk` | every compared clock |
+| `model_rx_push_empty` | push into an empty buffer | after `Machine.tick()` | occupancy rose from empty |
+| `model_rx_replace` | push after same-tick retirement | after `Machine.tick()` | retirement and new occupancy on one tick |
+| `model_rx_replace_identical` | replacement whose new byte equals the retired byte | after `Machine.tick()` | subset of replacement |
+| `model_push_stall` | push while the buffer remained occupied | committing tick | once per committed stall |
+| `model_rx_accept` / RTL `rx_read_accept` | `rx_read` while occupied | model: tick start; RTL: pre-edge | every retiring tick |
+| `rx_discard_reset` | occupied entry cleared by reset | reset insertion | once per discarded entry |
+| `rx_remain_end` | occupied entry still present at case end | last clock of the epoch | once per terminal entry |
+| `model_sampled_pc_wrap` | committed PC changed from 31 to 0 | after `Machine.tick()` | running ticks only |
+| RTL `wrap_running` | sampled PC changed from 31 to 0 while `rst_n` stayed high | `negedge clk` | every compared clock |
+| RTL `wrap_reset` | sampled PC changed from 31 to 0 on a reset clock | `negedge clk` | reset and program-boundary clocks |
+| `model_instr_seq_wrap` | one executed instruction advanced PC from 31 to 0 | observer step | instruction transitions, not sampled PC |
+| `model_exec_*` | instruction completed successfully | committing tick | blocked preview instructions and terminal stalls are excluded |
+| `model_preview_rollback` | preview reached a pull that stalled, and no earlier pull succeeded on that tick | committing tick | genuine failed speculative preview pull |
+| `model_pull_stall_tick_only` | pull stall first encountered on the committing tick | committing tick | preview never reached that pull |
+| `model_pull_second_blocked` | later pull stalled after an earlier successful pull on the same tick | committing tick | not a preview rollback |
+| `model_budget_*_attempt` | full instruction budget was attempted | committing tick | terminal stall counts as an attempt |
+| `model_budget_*_complete` | full instruction budget completed successfully | committing tick | stall or blocked preview does not complete the budget |
+
+`rx_read_accept` is a retirement count, not a push count. Instruction-transition wrap counts are not required to equal sampled architectural wrap counts. A single tick can execute several instructions, and an explicit `jmp 0` from PC 31 is not sequential wraparound.
+
+An execution epoch starts when a program first runs after load or reload and ends at reset or case termination. For each initially empty epoch:
+
+`successful pushes = accepted retirements + occupied entries discarded at reset + occupied entries remaining at epoch end`
+
+Each terminal occupied entry is counted once. Replacement is one successful push, not two.
+
+On 2027-01-01, Verilator 5.052, after the final observer and replay correction:
+
+| Target | Result |
+| --- | --- |
+| Smoke | `RAND PASSED`, 29 programs, 150544 clocks, 0.64 s wall including compile, trace 3,613,056 bytes; byte-identical to the previous smoke corpus |
+| Extended | `RAND PASSED`, 1004 programs, 2,353,640 clocks, 8.46 s wall, trace 56,487,360 bytes |
+| Replay | smoke 1/1, smoke 1/2, extended 37/6, and all four dedicated cases matched the suite slice byte for byte |
+
+The previous extended run used the smoke divider table because `main()` treated a missing `--ticks` value as a short budget. Correcting that selection changes extended stimulus. The previous extended trace was preserved for comparison. With that unchanged stimulus, the observer correction reproduces the independently established scheduling and budget totals: scheduling executions 48849, `set pins` 16596, `out` 16779, `in` 10512, two-step attempts 32548, two-step completions 30874, four-step attempts 44220, four-step completions 43712.
+
+Failed speculative preview pulls on that unchanged stimulus are 19385. The previous counter reported 23005 because every divider ≥ 2 pull stall was labeled rollback. The remaining difference from the independent 19876 figure is reported, not forced.
+
+Corrected extended results after the divider-table fix:
+
+| Metric | Previous extended | Corrected extended |
+| --- | --- | --- |
+| Scheduling executions | over-counted preview blocks | 48830 |
+| `set pins` / `out` / `in` | 26095 / 27383 / 18260 | 16620 / 16782 / 10470 |
+| Preview rollback | 23005 | 19486 |
+| Two-step attempt / complete | 32548 / not separated | 32548 / 30874 |
+| Four-step attempt / complete | 44220 / not separated | 44269 / 43762 |
+| Model / RTL successful pulls | 24560 / 24560 | 24448 / 24448 |
+| RX pushes | 10507 = 10360+62+85 | 10428 = 10285+56+87 |
+| RX epochs conserved | 1713 / 1713 | 1713 / 1713 |
+| Running wrap | 3740 | 3740 |
+
+Generation now fails if an RX epoch does not conserve, if observer pull or push success disagrees with `Machine.tick()`, or if a program does not complete its tick budget. Focused self-checks cover the scheduling preview case, the three pull-stall classes, attempted versus completed budgets, conservation failure and incomplete budgets.
+
+Scratch mutations of `pio_sm.sv`, detected by the randomized smoke comparison independently of the directed benches:
+
+| Scratch fault | First smoke failure | Replay |
+| --- | --- | --- |
+| Failed-pull rollback keeps speculative `prep_pc`/`prep_x` | clock 2904, field `pc`, expected 1 actual 2, seed 1 program 1 family `tx` divider 4 | replay clock 528, same expected/actual; good RTL replay passed |
+| Tick instruction loop runs 3 steps instead of 2 | clock 3098, field `pc`, expected 2 actual 3, seed 1 program 2 family `rx` divider 1 | replay clock 69, same expected/actual; good RTL replay passed |
+| `in` shifts `{isr[6:0], pin}` instead of `{pin, isr[7:1]}` | clock 3099, field `isr`, expected `0x80` actual `0x01`, seed 1 program 2 family `rx` divider 1 | replay clock 70, same expected/actual |
+
+In all three cases the differential comparison detected the fault. `pio_exec_chk` did not fire first. Production `src/` was not modified.
+
+Limitations: this is standalone `pio_sm` stress, not integrated host-interface randomized verification. Coverage of executed instruction variants is model-derived. Large-divider execution is intentionally sparse. The extended trace is about 50 MB and is written under `obj_dir/`.
 
 ## What the benches check
 
@@ -161,6 +272,9 @@ make lint
 make sim       # sim-uart, sim-tt, sim-pio and sim-trace
 make sim-trace # regenerate the trace, then compare RTL every clock
 make verify    # lint, sim and model
+make sim-rand-smoke
+make sim-rand-ext
+make sim-rand-replay SEED=1 PROGRAM=1 TICKS=128
 make sim DUMP_VCD=1
 ```
 
@@ -212,14 +326,16 @@ Shell-level UART transmit, UART receive, the RX handshake, and SPI Modes 0–3 a
 
 | | |
 | --- | --- |
-| Date | 2026-12-31 |
-| Command | H7 assertion corrective pass: `make verify`; `make lint-host-cdc`; `make lint-host-load`; `make lint-host-tx`; `make lint-host-rx`; `make sim-host-cdc`; `make sim-host-load`; `make sim-host-tx`; `make sim-host-rx`; host helper and directed helper unit tests; isolated host-interface cocotb; default integrated cocotb with Verilator. |
+| Date | 2027-01-01 |
+| Command | H7 randomized-engine final corrective pass: `python3 -B tb/pio_rand.py --self-check`; `make sim-rand-smoke`; `make sim-rand-ext`; replay equivalence for smoke 1/1, 1/2, extended 37/6 and four dedicated cases; `make sim-trace`; `make verify`. |
 | Lint | Verilator 5.052, `-Wall`, clean (`uart_tx`, `pio_sm`, H6 shell, and the four host-controller lint targets). Checker files are excluded from those lint targets. |
 | `uart_tx_tb` (100 MHz, `CLKS_PER_BIT=868`) | `TEST PASSED`, 34 frames, 0 errors, 8680 clocks/frame, `$finish` at 3 ms |
 | `tt_um_tb` | `TEST PASSED`, 10474 checks, 0 errors; H6 load, execute, TX accept, UART frames, backpressure, reset/reload, word 31, handshake isolation, raw oversized masks, pin sampling and RX handshake. `shell_h7_chk` executed. |
 | `pio_sm_tb` (50 MHz, divider 434) | `TEST PASSED`, 11 standalone engine frames |
 | `pio_pins_tb` | `TEST PASSED`, 134 checks, 0 errors |
 | `pio_trace_tb` | `TEST PASSED`, 7574 model/RTL clocks |
+| Randomized engine smoke | `RAND PASSED`, 29 programs, 150544 clocks; pulls 439/439; RX epochs 43/43 conserved; running wrap 42 |
+| Randomized engine extended | `RAND PASSED`, 1004 programs, 2353640 clocks; pulls 24448/24448; RX pushes 10428 = 10285+56+87; epochs 1713/1713; running wrap 3740 |
 | Python model | seven directed TX bytes and three consecutive TX frames; reset image matched; 71 unit tests passed |
 | Local cocotb RTL | Verilator 5.052, Python 3.13, cocotb 2.0.1: 48 shell tests passed, including UART RX, SPI, I2C and PS/2. `results.xml` listed 48 tests and 0 failures. `shell_h7_chk` executed. |
 | H6 directed host-interface | 18 passing tests: D01, D02, D05, D06, D07, D08, D09, D10, D11, D12, D13, and RX R01, R02, R03/R04/R09, R05, R06/R07, R10, R11. `results.xml` listed 18 tests and 0 failures. `shell_h7_chk` executed. |

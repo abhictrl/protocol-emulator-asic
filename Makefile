@@ -47,7 +47,7 @@ ifeq ($(DUMP_VCD),1)
 VERILATOR_COMMON += -DDUMP_VCD --trace
 endif
 
-.PHONY: lint lint-host-cdc lint-host-load lint-host-tx lint-host-rx sim sim-uart sim-tt sim-pio sim-pins sim-trace sim-host-cdc sim-host-load sim-host-tx sim-host-rx model verify docs clean
+.PHONY: lint lint-host-cdc lint-host-load lint-host-tx lint-host-rx sim sim-uart sim-tt sim-pio sim-pins sim-trace sim-host-cdc sim-host-load sim-host-tx sim-host-rx sim-rand-smoke sim-rand-ext sim-rand-replay model verify docs clean
 
 lint:
 	$(VERILATOR) --lint-only -Wall $(UART_SRC)
@@ -91,6 +91,33 @@ sim-trace:
 	python3 -B tb/pio_trace.py > obj_dir/pio_trace.txt
 	$(VERILATOR) $(VERILATOR_COMMON) --Mdir obj_dir/pio_trace_tb --top-module pio_trace_tb $(PIO_SRC) tb/pio_exec_chk.sv tb/pio_trace_tb.sv
 	./obj_dir/pio_trace_tb/Vpio_trace_tb
+
+# Randomized standalone-engine regression. Not part of make verify.
+sim-rand-smoke:
+	mkdir -p obj_dir/pio_rand obj_dir/pio_rand_tb
+	python3 -B tb/pio_rand.py --self-check
+	python3 -B tb/pio_rand.py --mode smoke --out obj_dir/pio_rand
+	$(VERILATOR) $(VERILATOR_COMMON) --Mdir obj_dir/pio_rand_tb --top-module pio_rand_tb $(PIO_SRC) tb/pio_exec_chk.sv tb/pio_rand_tb.sv
+	./obj_dir/pio_rand_tb/Vpio_rand_tb +TRACE=obj_dir/pio_rand/trace.txt +FAIL=obj_dir/pio_rand/fail.txt +COV=obj_dir/pio_rand/rtl_coverage.txt
+
+sim-rand-ext:
+	mkdir -p obj_dir/pio_rand_ext obj_dir/pio_rand_tb
+	python3 -B tb/pio_rand.py --mode extended --out obj_dir/pio_rand_ext
+	$(VERILATOR) $(VERILATOR_COMMON) --Mdir obj_dir/pio_rand_tb --top-module pio_rand_tb $(PIO_SRC) tb/pio_exec_chk.sv tb/pio_rand_tb.sv
+	./obj_dir/pio_rand_tb/Vpio_rand_tb +TRACE=obj_dir/pio_rand_ext/trace.txt +FAIL=obj_dir/pio_rand_ext/fail.txt +COV=obj_dir/pio_rand_ext/rtl_coverage.txt
+
+TICKS ?= 128
+MODE ?= smoke
+
+sim-rand-replay:
+	mkdir -p obj_dir/pio_rand_replay obj_dir/pio_rand_tb
+ifeq ($(DEDICATED),)
+	python3 -B tb/pio_rand.py --mode $(MODE) --seed $(SEED) --program $(PROGRAM) --ticks $(TICKS) --out obj_dir/pio_rand_replay
+else
+	python3 -B tb/pio_rand.py --dedicated $(DEDICATED) --out obj_dir/pio_rand_replay
+endif
+	$(VERILATOR) $(VERILATOR_COMMON) --Mdir obj_dir/pio_rand_tb --top-module pio_rand_tb $(PIO_SRC) tb/pio_exec_chk.sv tb/pio_rand_tb.sv
+	./obj_dir/pio_rand_tb/Vpio_rand_tb +TRACE=obj_dir/pio_rand_replay/trace.txt +FAIL=obj_dir/pio_rand_replay/fail.txt +COV=obj_dir/pio_rand_replay/rtl_coverage.txt
 
 sim-host-cdc:
 	mkdir -p obj_dir/host_cdc_tb
